@@ -756,7 +756,7 @@ function renderTabs(){
 function viewHome(){
   const strip = S.horses.map(h => {
     const live = S.posts.some(p=>p.h===h.id && p.live);
-    return `<button data-act="story" data-arg="${h.id}">${avatar(h, live?'ring':(isOshi(h.id)?'ring-gold':''),56)}<span>${h.name}</span></button>`;
+    return `<button data-act="story" data-arg="${h.id}">${avatar(h, live?'ring':(isOshi(h.id)?'ring-gold':''),56)}<span>${esc(h.name)}</span></button>`;
   }).join('');
   return `
   <div class="topbar"><div class="logo">うまぴ<small>推しは馬でいい。</small></div><button class="icon-btn" aria-label="通知">${I.bell}</button></div>
@@ -769,7 +769,7 @@ function viewHome(){
 function viewReels(){
   const clips = S.posts.filter(p=>p.video && p.video!=='live' && MEDIA[p.video]);
   if (!clips.length) return `<div class="reel-empty"><h1>馬のリール</h1><p>馬に関する動画がここに縦型で連続表示されます。<br>動画を追加すると、スワイプして次々に視聴できます。</p><p>現在、表示できる動画はありません。</p></div>`;
-  return `<div class="reels-feed">${clips.map(p=>{const h=H(p.h);return `<section class="reel">${mediaOf(h,p)}<div class="reel-shade"></div><div class="reel-top">うまぴ　リール</div><div class="reel-info"><b>${h.name}　・　${h.club}</b><p>${esc(p.text||'')}</p><button class="btn sm" style="margin-top:10px;background:#fff;color:#243b2b" data-act="horse" data-arg="${h.id}">馬のプロフィールを見る</button></div></section>`}).join('')}</div>`;
+  return `<div class="reels-feed">${clips.map(p=>{const h=H(p.h);return `<section class="reel">${mediaOf(h,p)}<div class="reel-shade"></div><div class="reel-top">うまぴ　リール</div><div class="reel-info"><b>${esc(h.name)}　・　${esc(h.club)}</b><p>${esc(p.text||'')}</p><button class="btn sm" style="margin-top:10px;background:#fff;color:#243b2b" data-act="horse" data-arg="${h.id}">馬のプロフィールを見る</button></div></section>`}).join('')}</div>`;
 }
 function foundersBlock(){
   return `<div class="post" style="padding-bottom:16px"><div class="sec" style="padding-top:14px"><h3>この会社をつくる2人を推す <a data-act="founder" data-arg="era">軌跡を見る</a></h3></div>
@@ -793,11 +793,11 @@ function post(p){
   const h = H(p.h), liked = !!S.likes[p.id], locked = p.locked && !isSub(h.id);
   return `<article class="post">
     <div class="head"><button data-act="horse" data-arg="${h.id}">${avatar(h,'',42)}</button>
-      <div class="grow"><button data-act="horse" data-arg="${h.id}" style="text-align:left"><b>${h.name}</b><small>${h.club}・${p.when}</small></button></div>
+      <div class="grow"><button data-act="horse" data-arg="${h.id}" style="text-align:left"><b>${esc(h.name)}</b><small>${esc(h.club)}・${p.when}</small></button></div>
       ${p.live? `<span class="chip live"><i></i>LIVE</span>` : typeChip(h)}</div>
     <div class="media">${mediaOf(h, p)}
       ${p.live? `<div class="live-cam">厩舎カメラ・視聴 1,204人</div><button class="btn primary sm" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)" data-act="live" data-arg="${h.id}">${I.play}配信を見る</button>`:''}
-      ${locked? `<div class="lock">${I.lock}<b>サポーター限定の投稿</b><span>月額500円から、${h.name}の限定コンテンツが見られます</span><button class="btn sm" style="background:#fff;color:var(--turf)" data-act="sub" data-arg="${h.id}">サポーターになる</button></div>`:''}
+      ${locked? `<div class="lock">${I.lock}<b>サポーター限定の投稿</b><span>月額500円から、${esc(h.name)}の限定コンテンツが見られます</span><button class="btn sm" style="background:#fff;color:var(--turf)" data-act="sub" data-arg="${h.id}">サポーターになる</button></div>`:''}
     </div>
     <p class="body">${locked? esc(p.text.replace(/：.*$/, '：（限定コンテンツ）')) : esc(p.text)}</p>
     ${postTagMarkup(p)}
@@ -822,10 +822,10 @@ function viewHorse(h){
     <div class="grad"></div>
     <button class="icon-btn back" data-act="back" aria-label="戻る">${I.back}</button>
     <button class="icon-btn heart ${isOshi(h.id)?'on':''}" data-act="oshi" data-arg="${h.id}" aria-label="推しに登録">${isOshi(h.id)?I.heartF:I.heart}</button>
-    <div class="title"><h1>${h.name}</h1><div class="sub">${typeChip(h)}${h.age? `<span>${h.age}歳 ${h.sex}</span>`:''}<span>${h.club}（${h.place}）</span>${h.birth? `<span>誕生日 ${h.birth}</span>`:''}</div></div>
+    <div class="title"><h1>${esc(h.name)}</h1><div class="sub">${typeChip(h)}${h.age? `<span>${h.age}歳 ${esc(h.sex)}</span>`:''}<span>${esc(h.club)}（${h.place}）</span>${h.birth? `<span>誕生日 ${esc(h.birth)}</span>`:''}</div></div>
   </div>
   <div class="stats"><div><b class="num">${h.supporters.toLocaleString()}</b><span>サポーター</span></div><div><b class="num">${yenMan(h.total)}</b><span>支援累計</span></div><div><b class="num">${posts.length + 38}</b><span>投稿</span></div></div>
-  <p class="lead" style="padding-top:4px">${h.bio}</p>
+  <p class="lead" style="padding-top:4px">${esc(h.bio)}</p>
   <div class="race-data-note"><p>競走馬時代の血統・競走成績・獲得賞金は、商用利用条件を確認した情報源を確保してから掲載します。</p></div>
   <div class="cta"><button class="btn brown" data-act="gift" data-arg="${h.id}">${I.carrot}ギフトを贈る</button><button class="btn ${isSub(h.id)?'soft':'primary'}" data-act="sub" data-arg="${h.id}">${isSub(h.id)? I.check+'サポーター中' : I.heart+'サポーターになる'}</button></div>
   <div class="divider"></div>
@@ -835,14 +835,14 @@ function viewHorse(h){
       <div class="bar"><i style="width:${pct}%"></i></div>
       <div class="meta"><span>達成率 ${pct}%</span><span>今月の支援者 ${Math.round(h.supporters*0.62)}人</span></div>
       <div class="usage">${stack(h.usage)}</div>
-      <p class="fee-note">支援金の${Math.round(S.fee*100)}%はうまぴの手数料、残りは${h.club}に届き、使途は1頭ごとに報告されます。</p>
+      <p class="fee-note">支援金の${Math.round(S.fee*100)}%はうまぴの手数料、残りは${esc(h.club)}に届き、使途は1頭ごとに報告されます。</p>
     </div>
   </div>
   ${ev? `<div class="sec"><h3>次の予定</h3><div class="event"><div class="d"><span>${ev.m}</span><b>${ev.d}</b><span>${ev.w}</span></div><div><h4>${ev.title}</h4><p>${I.pin.replace('<svg','<svg style="width:12px;height:12px;vertical-align:-1px"')} ${ev.place}</p><div class="ebtn"><button class="btn primary sm" data-act="book" data-arg="${ev.id}">${ev.tour.label}　${yen(ev.tour.price)}</button>${ev.stream? `<button class="btn ghost sm" data-act="toast" data-arg="配信のリマインダーを設定しました">配信を予約</button>`:''}</div></div></div></div>`:''}
-  <div class="sec"><h3>ストーリー</h3><div class="story">${h.story.map(s=>`<div class="it ${s.f?'future':''}">${s.d? `<small>${s.d}</small>`:''}<b>${s.t}</b></div>`).join('')}</div></div>
+  <div class="sec"><h3>ストーリー</h3><div class="story">${h.story.map(s=>`<div class="it ${s.f?'future':''}">${s.d? `<small>${esc(s.d)}</small>`:''}<b>${esc(s.t)}</b></div>`).join('')}</div></div>
   ${h.ped? `<div class="sec"><h3>血統</h3><div class="ped"><div><small>父</small><b>${h.ped.sire}</b></div><div><small>母</small>${h.ped.damId? `<b><a data-act="horse" data-arg="${h.ped.damId}" style="color:var(--turf-2);cursor:pointer;text-decoration:underline">${h.ped.dam}</a></b>`:`<b>${h.ped.dam}</b>`}</div>
     ${h.ped.kids.length? `<div class="kids"><small style="width:100%">産駒（${h.ped.kids.length}頭）</small>${h.ped.kids.map(k=> k.id? `<span class="chip gold" data-act="horse" data-arg="${k.id}">${k.n}　推せます</span>`:`<span class="chip">${k.n}</span>`).join('')}</div>`:''}</div></div>` : ''}
-  ${myReports.length? `<div class="sec"><h3>使途の報告（${h.club}）</h3><div class="ledger">${myReports.slice(0,4).map(r=>`<div class="li exp"><div class="who">${I.receipt.replace('<svg','<svg style="width:16px;height:16px"')}</div><div><b>${esc(r.label)}</b><small>${r.d} ・ ${r.cat}</small></div><span class="amt num">−${yen(r.amt)}</span></div>`).join('')}</div></div>`:''}
+  ${myReports.length? `<div class="sec"><h3>使途の報告（${esc(h.club)}）</h3><div class="ledger">${myReports.slice(0,4).map(r=>`<div class="li exp"><div class="who">${I.receipt.replace('<svg','<svg style="width:16px;height:16px"')}</div><div><b>${esc(r.label)}</b><small>${r.d} ・ ${r.cat}</small></div><span class="amt num">−${yen(r.amt)}</span></div>`).join('')}</div></div>`:''}
   <div class="sec"><h3>応援ログ</h3><div class="ledger">${led.length? led.map(l=>`<div class="li"><div class="who">${esc(l.by.slice(0,2))}</div><div><b>${esc(l.by)}</b><small>${esc(l.label)} ・ ${l.when}</small></div><span class="amt num">${yen(l.amt)}</span></div>`).join('') : '<div class="empty">まだ応援がありません。最初の支援者になれます。</div>'}</div></div>
   <div class="sec" style="padding-bottom:24px"><h3>最近の投稿</h3></div>
   ${posts.map(post).join('') || '<div class="empty">まだ投稿がありません</div>'}
@@ -866,18 +866,18 @@ function viewFounder(f){
   <div class="cta"><button class="btn primary" data-act="cheer" data-arg="${f.id}">${I.comment}応援メッセージ</button><button class="btn brown" data-act="giftF" data-arg="${f.id}">${I.coffee}コーヒーを贈る</button></div>
   <div class="divider"></div>
   <div class="sec"><h3>次の一歩</h3><div class="next"><small>${nx? nx.d : ''}</small><b>${nx? nx.t : 'すべて達成'}</b><div class="row" style="justify-content:space-between;margin-top:10px;font-size:12px;color:#BFD3C6"><span>目標：${f.goal}</span></div><div class="bar" style="background:rgba(255,255,255,.15);margin:8px 0 0"><i style="width:${Math.round(done/f.path.length*100)}%;background:var(--gold)"></i></div></div></div>
-  <div class="sec"><h3>成長の軌跡</h3><div class="story">${f.path.map((x,i)=>`<div class="it ${x.done?'':(i===nextIdx?'now':'future')}"><small>${x.d}</small><b>${x.t}</b>${i===nextIdx? '<span class="chip gold" style="margin-left:8px;vertical-align:1px">いまここ</span>':''}</div>`).join('')}</div></div>
+  <div class="sec"><h3>成長の軌跡</h3><div class="story">${f.path.map((x,i)=>`<div class="it ${x.done?'':(i===nextIdx?'now':'future')}"><small>${esc(x.d)}</small><b>${esc(x.t)}</b>${i===nextIdx? '<span class="chip gold" style="margin-left:8px;vertical-align:1px">いまここ</span>':''}</div>`).join('')}</div></div>
   <div class="sec"><h3>日報</h3><div class="diary">${f.diary.map(d=>`<div class="it"><small>${d.when}</small><p>${esc(d.text)}</p></div>`).join('')}</div></div>
   <div class="sec"><h3>学んだこと</h3><div class="learn">${f.learn.map(l=>`<div>${esc(l)}</div>`).join('')}</div></div>
   <div class="sec"><h3>応援メッセージ <a data-act="cheer" data-arg="${f.id}">送る</a></h3><div class="ledger">${cheers.map(c=>`<div class="li" style="align-items:flex-start"><div class="who">${esc(c.by.slice(0,2))}</div><div><b>${esc(c.by)}</b><small style="margin-bottom:2px">${c.when}</small><span style="font-size:13px;line-height:1.5">${esc(c.text)}</span></div></div>`).join('')}</div></div>
-  <div class="sec"><h3>2人の会社の軌跡</h3><div class="story">${COMPANY_PATH.map((x,i)=>{const ni=COMPANY_PATH.findIndex(y=>!y.done);return `<div class="it ${x.done?'':(i===ni?'now':'future')}"><small>${x.d}</small><b>${x.t}</b></div>`;}).join('')}</div></div>
+  <div class="sec"><h3>2人の会社の軌跡</h3><div class="story">${COMPANY_PATH.map((x,i)=>{const ni=COMPANY_PATH.findIndex(y=>!y.done);return `<div class="it ${x.done?'':(i===ni?'now':'future')}"><small>${esc(x.d)}</small><b>${esc(x.t)}</b></div>`;}).join('')}</div></div>
   <div class="sec" style="padding-bottom:28px"><h3>もう一人の経営者</h3><button class="fcard row" style="width:100%;gap:12px" data-act="founder" data-arg="${other.id}">${favatar(other,44,20)}<div class="grow"><b style="margin-top:0">${other.name}　<span class="mute" style="font-weight:600;font-size:12px">${other.role}</span></b><small>${other.line}</small></div>${I.back.replace('<svg','<svg style="width:18px;height:18px;transform:rotate(180deg);color:var(--mute)"')}</button></div>`;
 }
 
 /* discover */
 function viewDiscover(){
   const fs=['すべて','現役競走馬','馬術馬','引退馬','産駒','乗馬'];
-  const popularTags=[...PERSONALITY_TAGS,...COAT_TAGS,...HORSES.flatMap(h=>(HORSE_TAG_DEFAULTS[h.id]?.features||[]))];
+  const popularTags=[...PERSONALITY_TAGS,...COAT_TAGS,...S.horses.flatMap(h=>(HORSE_TAG_DEFAULTS[h.id]?.features||[]))];
   const list=S.horses.filter(h=>{
     const d=HORSE_TAG_DEFAULTS[h.id]||{personality:[],coat:''};
     const hay=(h.name+h.club+h.type+h.disc+(d.personality||[]).join('')+(d.features||[]).join('')+d.coat).toLowerCase();
@@ -887,7 +887,7 @@ function viewDiscover(){
   <div class="search">${I.search.replace('<svg','<svg style="width:18px;height:18px"')}<input id="q" placeholder="馬名・性格・毛色・クラブで検索" value="${esc(S.query)}" data-act="query"></div>
   <div class="filters">${fs.map(f=>`<button class="${S.filter===f?'on':''}" data-act="filter" data-arg="${f}">${f}</button>`).join('')}</div>
   <div class="filter-caption">気になる特徴から絞り込む</div><div class="filters" style="padding-bottom:12px">${popularTags.map(t=>`<button class="${S.tagFilter===t?'on':''}" data-act="tagFilter" data-arg="${S.tagFilter===t?'':t}">${t}</button>`).join('')}</div>
-  ${list.map(h=>`<div class="hrow"><button class="row grow" data-act="horse" data-arg="${h.id}" style="text-align:left"><div class="thumb">${h.hero&&MEDIA[h.hero]?`<img class="scene" src="${MEDIA[h.hero]}" alt="" style="object-fit:cover;object-position:${h.heroPos||'50% 50%'}">`:scene(h.coat,'day',false)}</div><div class="grow"><b>${h.name}</b><small>${h.type}・${h.disc} ・ ${h.club}</small><small class="num">サポーター ${h.supporters.toLocaleString()}人</small>${horseTagMarkup(h)}</div></button><button class="oshi ${isOshi(h.id)?'on':''}" data-act="oshi" data-arg="${h.id}" aria-label="推す">${isOshi(h.id)?I.heartF:I.heart}</button></div>`).join('')}
+  ${list.map(h=>`<div class="hrow"><button class="row grow" data-act="horse" data-arg="${h.id}" style="text-align:left"><div class="thumb">${h.hero&&MEDIA[h.hero]?`<img class="scene" src="${MEDIA[h.hero]}" alt="" style="object-fit:cover;object-position:${h.heroPos||'50% 50%'}">`:scene(h.coat,'day',false)}</div><div class="grow"><b>${esc(h.name)}</b><small>${h.type}・${esc(h.disc)} ・ ${esc(h.club)}</small><small class="num">サポーター ${h.supporters.toLocaleString()}人</small>${horseTagMarkup(h)}</div></button><button class="oshi ${isOshi(h.id)?'on':''}" data-act="oshi" data-arg="${h.id}" aria-label="推す">${isOshi(h.id)?I.heartF:I.heart}</button></div>`).join('')}
   ${list.length?'':'<div class="empty">条件に合う馬がいません。別のタグを試してみてください。</div>'}
   <div class="sec"><h3>経営者ルーム</h3><p class="mute" style="font-size:12.5px;line-height:1.5;margin-bottom:6px">この会社をつくる2人の成長の軌跡も、推せます。</p></div>
   ${S.founders.map(f=>`<div class="hrow"><button class="row grow" data-act="founder" data-arg="${f.id}" style="text-align:left">${favatar(f,48,22)}<div class="grow"><b>${f.name}　<span class="mute" style="font-weight:600;font-size:12px">${f.role}・${f.room}</span></b><small>${f.line}</small><small class="num">推している人 ${f.fans}人</small></div></button><button class="oshi ${isOshiF(f.id)?'on':''}" data-act="oshiF" data-arg="${f.id}" aria-label="推す">${isOshiF(f.id)?I.heartF:I.heart}</button></div>`).join('')}
@@ -901,12 +901,12 @@ function viewCommunity(){
   <p class="lead">同じ馬を推している仲間と、好きなところを語り合おう。</p>
   <div class="community-horse-strip">${S.horses.map(x=>{const active=x.id===hid;return `<button class="community-horse ${active?'active':''}" data-act="communityHorse" data-arg="${x.id}">${avatar(x,'',34)}<span>${x.name}</span></button>`;}).join('')}</div>
   <section class="community-cover">
-    <div class="community-cover-head">${avatar(h,'',48)}<div class="grow"><b>${h.name} ファンコミュニティ</b><small>@${h.id}_fans ・ 公開コミュニティ</small></div><span class="chip">公式連携</span></div>
-    <p>大好きな${h.name}の今日を、みんなで見守る場所。</p>
+    <div class="community-cover-head">${avatar(h,'',48)}<div class="grow"><b>${esc(h.name)} ファンコミュニティ</b><small>@${h.id}_fans ・ 公開コミュニティ</small></div><span class="chip">公式連携</span></div>
+    <p>大好きな${esc(h.name)}の今日を、みんなで見守る場所。</p>
     <div class="community-stats"><span><b>${memberCount}</b> メンバー</span><span><b>${posts.length+128}</b> 投稿</span><span><b>毎日</b> 更新中</span></div>
     <button class="btn ${joined.includes(hid)?'ghost':'primary'} sm community-join" data-act="joinCommunity" data-arg="${hid}">${joined.includes(hid)?'✓ 参加中':'コミュニティに参加する'}</button>
   </section>
-  <div class="community-feed-head"><div><b>タイムライン</b><small> ${h.name}を推すみんなの投稿</small></div><span class="feed-sort">おすすめ ▾</span></div>
+  <div class="community-feed-head"><div><b>タイムライン</b><small> ${esc(h.name)}を推すみんなの投稿</small></div><span class="feed-sort">おすすめ ▾</span></div>
   ${posts.map(p=>`<article class="xpost"><div class="xpost-avatar">${avatar(h,'',42)}</div><div class="xpost-main"><div class="xpost-meta"><b>${esc(p.by)}</b><span>@${esc(p.by.toLowerCase().replace(/[^a-z0-9]/g,'fan'))} ・ ${esc(p.when)}</span><span class="chip">同じ推し</span></div><p>${esc(p.text)}</p><div class="xpost-actions"><button data-act="communityLike" data-arg="${p.id}">♡ <span>${p.likes||0}</span></button><button data-act="communityComment" data-arg="${p.id}">コメント <span>${p.comments?.length||0}</span></button><button data-act="toast" data-arg="投稿をブックマークしました">☆ 保存</button></div>${(p.comments||[]).slice(-2).map(c=>`<div class="xcomment"><b>${esc(c.by)}</b> ${esc(c.text)}</div>`).join('')}</div></article>`).join('')}
   ${posts.length?'':'<div class="empty">この馬のコミュニティには、まだ投稿がありません。最初の投稿をしてみよう！</div>'}
   <button class="community-fab" data-act="communityCompose">＋ 投稿する</button>`;
@@ -914,9 +914,9 @@ function viewCommunity(){
 function viewDM(){
   const h=H('solaris');
   return `<div class="dm-page"><div class="dm-title"><div><span class="eyebrow">DIRECT MESSAGE</span><h1 class="page">メッセージ</h1></div><span class="dm-unread">1件の新着</span></div>
-  <div class="dm-thread-head">${avatar(h,'',42)}<div class="grow"><b>${h.name} 公式アカウント</b><small>推し馬アカウント ・ メッセージ</small></div><span class="chip">公式</span></div>
+  <div class="dm-thread-head">${avatar(h,'',42)}<div class="grow"><b>${esc(h.name)} 公式アカウント</b><small>推し馬アカウント ・ メッセージ</small></div><span class="chip">公式</span></div>
   <div class="dm-date">今日</div>
-  <div class="dm-bubble-row">${avatar(h,'',32)}<div class="dm-bubble-wrap"><small>${h.name} 公式アカウント</small><div class="dm-bubble">こんにちは！いつも応援ありがとうございます🐴<br>今日、あなたが送ってくれた人参をおいしく食べました！そのときの様子をお届けします🥕</div><div class="dm-video-card"><video controls playsinline preload="metadata" poster="" src="media/carrot-thank-you.mp4"></video><div class="dm-video-caption"><b>🥕 あなたの人参を食べたよ！</b><small>今日のお礼動画 ・ 25秒</small></div></div><small class="dm-time">15:42</small></div></div>
+  <div class="dm-bubble-row">${avatar(h,'',32)}<div class="dm-bubble-wrap"><small>${esc(h.name)} 公式アカウント</small><div class="dm-bubble">こんにちは！いつも応援ありがとうございます🐴<br>今日、あなたが送ってくれた人参をおいしく食べました！そのときの様子をお届けします🥕</div><div class="dm-video-card"><video controls playsinline preload="metadata" poster="" src="media/carrot-thank-you.mp4"></video><div class="dm-video-caption"><b>🥕 あなたの人参を食べたよ！</b><small>今日のお礼動画 ・ 25秒</small></div></div><small class="dm-time">15:42</small></div></div>
   <div class="dm-own"><div class="dm-own-bubble">食べてくれてうれしい！これからも応援してるよ♡</div><small>既読 15:46</small></div>
   <div class="dm-reply-note">この画面はデモです。実際のDM送受信にはアカウント連携が必要です。</div>
   <div class="dm-input"><span>メッセージを入力…</span><button data-act="toast" data-arg="デモではメッセージ送信はできません">➤</button></div></div>`;
@@ -942,7 +942,7 @@ function viewCalendar(){
   <div class="wrap">${EVENTS.map(ev=>{
     const h = H(ev.horse); const booked = S.user.bookings.includes(ev.id);
     return `<div class="event"><div class="d"><span>${ev.m}</span><b>${ev.d}</b><span>${ev.w}</span></div><div>
-      <button class="row" data-act="horse" data-arg="${h.id}" style="margin-bottom:4px">${avatar(h,'',26)}<b style="font-size:13.5px">${h.name}</b>${isOshi(h.id)? `<span class="chip gold">推し</span>`:''}</button>
+      <button class="row" data-act="horse" data-arg="${h.id}" style="margin-bottom:4px">${avatar(h,'',26)}<b style="font-size:13.5px">${esc(h.name)}</b>${isOshi(h.id)? `<span class="chip gold">推し</span>`:''}</button>
       <h4>${ev.title}</h4><p>${ev.place}</p>
       <div class="ebtn">${booked? `<span class="chip">${I.check.replace('<svg','<svg style="width:12px;height:12px"')} 予約済み</span>` : `<button class="btn primary sm" data-act="book" data-arg="${ev.id}">${ev.tour.label}　${yen(ev.tour.price)}</button>`}${ev.stream? `<button class="btn ghost sm" data-act="toast" data-arg="配信のリマインダーを設定しました">配信を予約</button>`:''}</div>
     </div></div>`;}).join('')}</div>
@@ -963,11 +963,11 @@ function viewMe(){
   <div class="kpis"><div><b class="num">${u.oshi.length}頭</b><span>推し馬</span></div><div><b class="num">${yen(u.total)}</b><span>支援累計（${u.gifts}回）</span></div></div>
   <div class="sec"><h3>推し馬</h3>
     ${u.oshi.map(id=>{const h=H(id); const t=TIERS.find(t=>t.id===u.tiers[id]);
-      return `<div class="row" style="padding:8px 0"><button class="row grow" style="text-align:left" data-act="horse" data-arg="${id}">${avatar(h,'',44)}<div class="grow"><b style="font-size:14.5px">${h.name}</b><small style="display:block;font-size:12px;color:var(--mute)">${h.club}</small></div></button>${t? `<span class="chip gold">${t.name} ${yen(t.price)}/月</span>`:`<button class="btn soft sm" data-act="sub" data-arg="${id}">サポーターになる</button>`}</div>`;}).join('')}
+      return `<div class="row" style="padding:8px 0"><button class="row grow" style="text-align:left" data-act="horse" data-arg="${id}">${avatar(h,'',44)}<div class="grow"><b style="font-size:14.5px">${esc(h.name)}</b><small style="display:block;font-size:12px;color:var(--mute)">${esc(h.club)}</small></div></button>${t? `<span class="chip gold">${t.name} ${yen(t.price)}/月</span>`:`<button class="btn soft sm" data-act="sub" data-arg="${id}">サポーターになる</button>`}</div>`;}).join('')}
   </div>
   <div class="sec"><h3>推している経営者</h3>${S.user.oshiF.length? S.user.oshiF.map(id=>{const f=F(id); const done=f.path.filter(x=>x.done).length; return `<button class="row" style="padding:8px 0;width:100%;text-align:left" data-act="founder" data-arg="${id}">${favatar(f,44,20)}<div class="grow"><b style="font-size:14.5px">${f.name}　<span class="mute" style="font-weight:600;font-size:12px">${f.role}</span></b><small style="display:block;font-size:12px;color:var(--mute)">軌跡 ${done}/${f.path.length} ・ 次：${(f.path.find(x=>!x.done)||{}).t||'—'}</small></div></button>`;}).join('') : `<p class="mute" style="font-size:13px">まだいません。「さがす」の経営者ルームから。</p>`}</div>
   <div class="sec"><h3>あなたの支援の使われ方</h3><div class="support" style="margin:0">${stack(norm)}<p class="fee-note">推し馬ごとの報告を合算しています。使途の明細は各馬のページの「使途レポート」から。</p></div></div>
-  <div class="sec"><h3>予約中の予定</h3>${u.bookings.length? u.bookings.map(id=>{const ev=EV(id),h=H(ev.horse);return `<div class="event"><div class="d"><span>${ev.m}</span><b>${ev.d}</b><span>${ev.w}</span></div><div><h4>${h.name}｜${ev.title}</h4><p>${ev.place} ・ ${ev.tour.label}</p></div></div>`;}).join('') : `<p class="mute" style="font-size:13px;line-height:1.6">まだありません。「予定」から、推し馬に会いに行く日を選べます。</p>`}</div>
+  <div class="sec"><h3>予約中の予定</h3>${u.bookings.length? u.bookings.map(id=>{const ev=EV(id),h=H(ev.horse);return `<div class="event"><div class="d"><span>${ev.m}</span><b>${ev.d}</b><span>${ev.w}</span></div><div><h4>${esc(h.name)}｜${ev.title}</h4><p>${ev.place} ・ ${ev.tour.label}</p></div></div>`;}).join('') : `<p class="mute" style="font-size:13px;line-height:1.6">まだありません。「予定」から、推し馬に会いに行く日を選べます。</p>`}</div>
   <div class="sec" style="padding-bottom:28px"><h3>バッジ</h3><div class="badges">${badges.map(([n,ic,on])=>`<div class="badge ${on?'':'off'}"><i>${ic}</i>${n}</div>`).join('')}</div></div>`;
 }
 
@@ -993,8 +993,8 @@ function viewOwner(){
     <button data-act="toast" data-arg="配信を開始しました（デモ）"><b>${I.play.replace('<svg','<svg style="width:16px;height:16px;vertical-align:-3px;margin-right:4px"')}厩舎ライブを配信</b><small>厩舎カメラをそのまま配信</small></button>
     <button data-act="toast" data-arg="サポーター向けの月次レポートを送信しました（デモ）"><b>${I.star.replace('<svg','<svg style="width:16px;height:16px;vertical-align:-3px;margin-right:4px"')}月次レポート送信</b><small>使途と近況をまとめて自動生成</small></button>
   </div></div>
-  <div class="sec"><h3>管理している馬</h3>${hs.map(h=>`<div class="row" style="padding:10px 0;border-top:1px solid var(--line)">${avatar(h,'',44)}<div class="grow"><b style="font-size:14.5px">${h.name}</b><small style="display:block;font-size:12px;color:var(--mute)">サポーター ${h.supporters}人 ・ 今月 ${yen(h.raised)} / ${yen(h.goal)}</small><div class="bar" style="margin:6px 0 0;height:6px;background:var(--tint)"><i style="width:${Math.min(100,Math.round(h.raised/h.goal*100))}%"></i></div></div></div>`).join('')}</div>
-  <div class="sec" style="padding-bottom:28px"><h3>使途の報告履歴</h3><div class="ledger">${reps.map(r=>`<div class="li exp"><div class="who">${I.receipt.replace('<svg','<svg style="width:16px;height:16px"')}</div><div><b>${esc(r.label)}</b><small>${H(r.h).name} ・ ${r.d} ・ ${r.cat}</small></div><span class="amt num">−${yen(r.amt)}</span></div>`).join('')}</div></div>`;
+  <div class="sec"><h3>管理している馬</h3>${hs.map(h=>`<div class="row" style="padding:10px 0;border-top:1px solid var(--line)">${avatar(h,'',44)}<div class="grow"><b style="font-size:14.5px">${esc(h.name)}</b><small style="display:block;font-size:12px;color:var(--mute)">サポーター ${h.supporters}人 ・ 今月 ${yen(h.raised)} / ${yen(h.goal)}</small><div class="bar" style="margin:6px 0 0;height:6px;background:var(--tint)"><i style="width:${Math.min(100,Math.round(h.raised/h.goal*100))}%"></i></div></div></div>`).join('')}</div>
+  <div class="sec" style="padding-bottom:28px"><h3>使途の報告履歴</h3><div class="ledger">${reps.map(r=>`<div class="li exp"><div class="who">${I.receipt.replace('<svg','<svg style="width:16px;height:16px"')}</div><div><b>${esc(r.label)}</b><small>${esc(H(r.h).name)} ・ ${r.d} ・ ${r.cat}</small></div><span class="amt num">−${yen(r.amt)}</span></div>`).join('')}</div></div>`;
 }
 
 /* ---------------- modal ---------------- */
@@ -1006,26 +1006,26 @@ function renderModal(){
   if (m.t === 'story') {
     const h=H(m.h), items=S.posts.filter(p=>p.h===m.h), p=items[m.i||0];
     if (!p) { S.modal=null; root.innerHTML=''; return; }
-    body=`<div class="story-overlay"><div class="story-progress">${items.map((x,i)=>`<i class="${i<=(m.i||0)?'on':''}"></i>`).join('')}</div><div class="story-head"><button data-act="horse" data-arg="${h.id}" aria-label="${h.name}のプロフィールを見る">${avatar(h,'',38)}</button><div><button data-act="horse" data-arg="${h.id}" style="color:#fff;font-weight:800;text-align:left">${h.name}　›</button><small style="display:block;color:#d4ddd6">${p.when||'ストーリー'}</small></div><button data-act="closeModal" style="margin-left:auto;color:white;font-size:22px">×</button></div><div class="story-media">${mediaOf(h,p)}<div class="story-nav"><button data-act="storyPrev" aria-label="前へ"></button><button data-act="storyNext" aria-label="次へ"></button></div></div><div class="story-caption">${esc(p.text||'')}</div></div>`;
+    body=`<div class="story-overlay"><div class="story-progress">${items.map((x,i)=>`<i class="${i<=(m.i||0)?'on':''}"></i>`).join('')}</div><div class="story-head"><button data-act="horse" data-arg="${h.id}" aria-label="${esc(h.name)}のプロフィールを見る">${avatar(h,'',38)}</button><div><button data-act="horse" data-arg="${h.id}" style="color:#fff;font-weight:800;text-align:left">${esc(h.name)}　›</button><small style="display:block;color:#d4ddd6">${p.when||'ストーリー'}</small></div><button data-act="closeModal" style="margin-left:auto;color:white;font-size:22px">×</button></div><div class="story-media">${mediaOf(h,p)}<div class="story-nav"><button data-act="storyPrev" aria-label="前へ"></button><button data-act="storyNext" aria-label="次へ"></button></div></div><div class="story-caption">${esc(p.text||'')}</div></div>`;
     root.innerHTML=body; return;
   } else if (m.t === 'gift') {
-    body = `<h2>${h.name}にギフトを贈る</h2><p class="sub">ギフトはそのまま${h.club}の飼養費になります。使途は1頭ごとに報告されます。</p>
+    body = `<h2>${esc(h.name)}にギフトを贈る</h2><p class="sub">ギフトはそのまま${esc(h.club)}の飼養費になります。使途は1頭ごとに報告されます。</p>
       <div class="opts">${GIFTS.map(g=>`<button class="opt ${m.sel===g.id?'on':''}" data-act="pick" data-arg="${g.id}"><div class="ic">${g.icon}</div><div><b>${g.name}</b><small>${g.note}</small></div><span class="pr num">${yen(g.price)}</span><span class="chk">${m.sel===g.id?I.check:''}</span></button>`).join('')}</div>
       <div class="field"><label>メッセージ（厩舎に届きます）</label><input id="msg" placeholder="例：次の試合、応援しています" value="${esc(m.msg||'')}"></div>
       <button class="btn brown block" data-act="sendGift" data-arg="${h.id}">${I.carrot}${GIFTS.find(g=>g.id===m.sel).name}を贈る　${yen(GIFTS.find(g=>g.id===m.sel).price)}</button>`;
   } else if (m.t === 'giftDone') {
     const g = GIFTS.find(g=>g.id===m.g);
     body = `<div class="floaters">${[0,1,2,3,4].map(i=>`<span style="left:${18+i*16}%;animation-delay:${i*0.12}s">${g.icon}</span>`).join('')}</div>
-      <div class="done"><div class="stamp">${g.icon}</div><h2>${h.name}に${g.name}を贈りました</h2><p>${yen(g.price)}のうち${yen(g.price*(1-S.fee))}が${h.club}へ。<br>厩舎から「ありがとう」の写真が届いたら通知します。</p></div>
+      <div class="done"><div class="stamp">${g.icon}</div><h2>${esc(h.name)}に${g.name}を贈りました</h2><p>${yen(g.price)}のうち${yen(g.price*(1-S.fee))}が${esc(h.club)}へ。<br>厩舎から「ありがとう」の写真が届いたら通知します。</p></div>
       <button class="btn primary block" data-act="closeModal" style="margin-top:10px">閉じる</button>
-      ${isOshi(h.id)? '' : `<button class="btn ghost block" style="margin-top:8px" data-act="oshi" data-arg="${h.id}">${I.heart}${h.name}を推しに登録する</button>`}`;
+      ${isOshi(h.id)? '' : `<button class="btn ghost block" style="margin-top:8px" data-act="oshi" data-arg="${h.id}">${I.heart}${esc(h.name)}を推しに登録する</button>`}`;
   } else if (m.t === 'sub') {
-    body = `<h2>${h.name}のサポーターになる</h2><p class="sub">月額で継続的に支える会員。限定コンテンツと、毎月の使途レポートが届きます。いつでも解約できます。</p>
+    body = `<h2>${esc(h.name)}のサポーターになる</h2><p class="sub">月額で継続的に支える会員。限定コンテンツと、毎月の使途レポートが届きます。いつでも解約できます。</p>
       <div class="opts">${TIERS.map(t=>`<button class="opt ${m.sel===t.id?'on':''}" data-act="pick" data-arg="${t.id}"><div><b>${t.name}</b><small>${t.perks}</small></div><span class="pr num">${yen(t.price)}<small style="display:inline;color:var(--mute);font-weight:600">/月</small></span><span class="chk">${m.sel===t.id?I.check:''}</span></button>`).join('')}</div>
       <button class="btn primary block" data-act="subscribe" data-arg="${h.id}">${I.heart}${TIERS.find(t=>t.id===m.sel).name}で支える　${yen(TIERS.find(t=>t.id===m.sel).price)}/月</button>`;
   } else if (m.t === 'subDone') {
     const t = TIERS.find(t=>t.id===m.tier);
-    body = `<div class="done"><div class="stamp" style="background:#F7EFD2;color:#7A5E0F">${I.star}</div><h2>${h.name}のサポーターになりました</h2><p>${t.name}（${yen(t.price)}/月）。限定投稿が開きました。<br>毎月1日に、${h.club}から使途レポートが届きます。</p></div>
+    body = `<div class="done"><div class="stamp" style="background:#F7EFD2;color:#7A5E0F">${I.star}</div><h2>${esc(h.name)}のサポーターになりました</h2><p>${t.name}（${yen(t.price)}/月）。限定投稿が開きました。<br>毎月1日に、${esc(h.club)}から使途レポートが届きます。</p></div>
       <button class="btn primary block" data-act="closeModal" style="margin-top:10px">タイムラインに戻る</button>`;
   } else if (m.t === 'book') {
     const ev = EV(m.ev); const hh = H(ev.horse);
@@ -1039,12 +1039,12 @@ function renderModal(){
     const ev = EV(m.ev); const hh = H(ev.horse);
     body = `<div class="done"><div class="stamp">${I.pin}</div><h2>予約しました</h2><p>${ev.m}${ev.d}日、${hh.name}に会いに行きます。<br>前日にリマインダーと集合場所の案内が届きます。</p></div><button class="btn primary block" data-act="closeModal" style="margin-top:10px">閉じる</button>`;
   } else if (m.t === 'live') {
-    body = `<h2><span class="chip live"><i></i>LIVE</span>　${h.name}の厩舎</h2>
+    body = `<h2><span class="chip live"><i></i>LIVE</span>　${esc(h.name)}の厩舎</h2>
       <div class="live-view" style="aspect-ratio:3/4">${MEDIA.live? videoTag('live','50% 30%') : scene(h.coat,'day',false)}<div class="cnt">視聴 1,204人</div><div class="chat"><span><b>mio</b>今日も元気そう</span><span><b>K.T.</b>星（額の白）がはっきり見える</span><span><b>Ashley</b>Good morning from Seattle 🇺🇸</span></div></div>
       <div class="row"><button class="btn brown grow" data-act="gift" data-arg="${h.id}">${I.carrot}にんじんを贈る</button><button class="btn ghost" data-act="closeModal">閉じる</button></div>`;
   } else if (m.t === 'usage') {
     const reps = S.reports.filter(r=>r.h===h.id);
-    body = `<h2>使途レポート　${h.name}</h2><p class="sub">${h.club}が登録した支出。ファンの支援がどう使われたかを1頭単位で確認できます。</p>
+    body = `<h2>使途レポート　${esc(h.name)}</h2><p class="sub">${esc(h.club)}が登録した支出。ファンの支援がどう使われたかを1頭単位で確認できます。</p>
       <div class="support" style="margin:14px 0">${stack(h.usage)}</div>
       <div class="ledger">${reps.length? reps.map(r=>`<div class="li exp"><div class="who">${I.receipt.replace('<svg','<svg style="width:16px;height:16px"')}</div><div><b>${esc(r.label)}</b><small>${r.d} ・ ${r.cat}</small></div><span class="amt num">−${yen(r.amt)}</span></div>`).join('') : '<div class="empty">今月の報告はまだありません</div>'}</div>
       <button class="btn ghost block" data-act="closeModal" style="margin-top:14px">閉じる</button>`;
@@ -1130,7 +1130,7 @@ function act(name, arg, el){
     case 'oshi': {
       const i = S.user.oshi.indexOf(arg);
       if (i>=0) S.user.oshi.splice(i,1); else S.user.oshi.push(arg);
-      toast(i>=0? `${H(arg).name}を推しから外しました` : `${H(arg).name}を推しに登録しました`);
+      toast(i>=0? `${esc(H(arg).name)}を推しから外しました` : `${esc(H(arg).name)}を推しに登録しました`);
       if (S.modal && S.modal.t==='giftDone') S.modal = null;
       break; }
     case 'gift': S.modal = {t:'gift', h:arg, sel:'carrot'}; break;
@@ -1177,12 +1177,12 @@ function act(name, arg, el){
       const np = {id:'p'+Date.now(), h:hid, when:'いま', text:(lock?'サポーター限定：':'')+tx, locked:lock, personalityTags:S.modal?.personalityTags||[], coatTag:(S.modal?.coatTags||[])[0]||''};
       if (sc.startsWith('img:')) np.img = sc.slice(4); else if (sc.startsWith('video:')) np.video = sc.slice(6); else np.scene = sc;
       S.posts.unshift(np);
-      S.modal = null; toast(`${H(hid).name}の投稿を公開しました。ファン画面のタイムラインに表示されます`); break; }
+      S.modal = null; toast(`${esc(H(hid).name)}の投稿を公開しました。ファン画面のタイムラインに表示されます`); break; }
     case 'addReport': {
       const presets = [['装蹄（4本）',18000,'装蹄'],['獣医 往診・治療',12000,'獣医・治療'],['飼料・牧草（追加分）',45000,'飼料・牧草'],['大会輸送（往復）',30000,'大会・輸送']];
       const p = presets[S.modal.sel], hid = $('#rh').value;
       S.reports.unshift({h:hid, d:'9/5', label:p[0], amt:p[1], cat:p[2]});
-      S.modal = null; toast(`${H(hid).name}の使途を報告しました。ファンの使途レポートに反映されます`); break; }
+      S.modal = null; toast(`${esc(H(hid).name)}の使途を報告しました。ファンの使途レポートに反映されます`); break; }
   }
   render();
 }
@@ -1209,6 +1209,42 @@ function fit(){
 }
 window.addEventListener('resize', fit);
 render(); fit();
+
+// Load horse profiles from the same-origin Vercel API; retain demo media and UI state.
+async function loadHorseProfiles(){
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(), 10000);
+  try {
+    const response = await fetch('/api/horses', {cache:'no-store', signal:controller.signal});
+    if (!response.ok) throw new Error('HTTP '+response.status);
+    const data = await response.json();
+    if (data.success !== true || !Array.isArray(data.horses)) throw new Error('Invalid horse response');
+    const rows = new Map(data.horses.filter(r=>r && typeof r.id==='string' && typeof r.name==='string' && r.name.trim()).map(r=>[r.id,r]));
+    if (!S.horses.every(h=>rows.has(h.id))) throw new Error('Missing demo horse profiles');
+    const str = v => typeof v==='string' ? v : '';
+    const coatCodes = {'鹿毛':'bay','黒鹿毛':'darkbay','栗毛':'chestnut','芦毛':'grey','青毛':'black'};
+    for (const h of S.horses){
+      const r = rows.get(h.id);
+      const date = str(r.birthday).match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const birth = date ? `${date[1]}年${Number(date[2])}月${Number(date[3])}日` : '';
+      const personality = str(r.personality);
+      const features = Array.isArray(r.features) ? r.features.filter(v=>typeof v==='string') : [];
+      const coat = str(r.coat_color);
+      Object.assign(h,{name:r.name, birth, sex:str(r.gender), disc:str(r.discipline), club:str(r.stable_name), formerName:str(r.former_name)});
+      if (Object.prototype.hasOwnProperty.call(coatCodes,coat)) h.coat=coatCodes[coat];
+      HORSE_TAG_DEFAULTS[h.id]={personality:personality?[personality]:[],features,coat:COAT_TAGS.find(t=>coat && t.startsWith(coat+'（'))||coat};
+      h.bio=[birth && birth+'生まれ。',h.formerName && '競走馬時代の登録名：'+h.formerName+'。',h.club && '所属：'+h.club+'。',h.disc && '種目：'+h.disc+'。',personality && '性格：'+personality+'。',features.length && '特徴：'+features.join('、')+'。'].filter(Boolean).join('');
+      h.story=[...(date?[{d:date.slice(1).join('.'),t:'誕生'}]:[]),...(h.club?[{d:'',t:h.club+'に所属'}]:[])];
+    }
+    render();
+    console.info('[umapi] Horse profiles loaded from API');
+  } catch(error){
+    console.warn('[umapi] Using bundled demo profiles',error);
+    toast('馬の情報を取得できなかったため、デモデータを表示しています');
+  } finally { clearTimeout(timeout); }
+}
+loadHorseProfiles();
+
 </script>
 </body>
 </html>
