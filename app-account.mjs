@@ -1,15 +1,30 @@
 import { createAuthClient } from '@neondatabase/auth';
 window.umapiAccount={state:'loading'};
+let client, saving=false;
+async function favoritesRequest(body){
+ const session=await client.getSession();
+ const token=session.data?.session?.token;
+ if(session.error||!token)throw Error('auth');
+ const response=await fetch('/api/favorites',{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ if(!response.ok)throw Error('favorites');
+ const data=await response.json();if(!Array.isArray(data.favorites))throw Error('favorites');return data.favorites;
+}
+window.umapiToggleFavorite=async function(horseId){
+ const a=window.umapiAccount;if(saving||a.state!=='member'||!Array.isArray(a.favorites))return;
+ saving=true;a.favoriteMessage='保存しています…';if(typeof render==='function')render();
+ try{a.favorites=await favoritesRequest({horseId,saved:!a.favorites.includes(horseId)});a.favoriteMessage='保存しました。';}catch{a.favoriteMessage='保存できませんでした。再読み込みして確認してください。';}finally{saving=false;if(window.umapiAccount===a&&typeof render==='function')render();}
+};
 async function syncAccount(){
   try{
     const response=await fetch('/api/auth-config',{cache:'no-store'});
     if(!response.ok) throw new Error('config');
     const {authUrl}=await response.json();
-    const auth=createAuthClient(authUrl);
+    const auth=client=createAuthClient(authUrl);
     const result=await auth.getSession();
     if(result.error) throw new Error('session');
     const user=result.data?.user;
     window.umapiAccount=user?.emailVerified?{state:'member',user:{name:String(user.name||'')}}:{state:'guest'};
+    if(window.umapiAccount.state==='member'){try{window.umapiAccount.favorites=await favoritesRequest();}catch{window.umapiAccount.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。';}}
   }catch{window.umapiAccount={state:'error'};}
   if(typeof render==='function')render();
 }
