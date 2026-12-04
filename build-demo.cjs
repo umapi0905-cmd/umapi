@@ -1,0 +1,11 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const out = path.join(__dirname,'public');
+fs.mkdirSync(out,{recursive:true});
+const original = fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+const marker = '<h1 class="page">マイページ</h1>';
+if(original.split(marker).length !== 2) throw new Error('My page anchor not unique');
+const addition = '<div class="sec"><h3>うまぴアカウント</h3><a class="btn" href="/account" style="display:block;text-align:center;background:var(--turf);color:white;text-decoration:none">新規登録・ログイン・アカウント確認</a><p class="mute" style="font-size:12px;margin-top:8px">以下の支援履歴や推し馬はデモ用サンプルです。登録アカウントのデータとは別です。</p></div>';
+fs.writeFileSync(path.join(out,'index.html'),original.replace(marker,marker+'\n'+addition));
+for(const file of ['account.html','umapi-data-source-cleanup.html']) fs.copyFileSync(path.join(__dirname,file),path.join(out,file));
+fs.cpSync(path.join(__dirname,'media'),path.join(out,'media'),{recursive:true});
