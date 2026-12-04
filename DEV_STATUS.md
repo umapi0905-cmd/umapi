@@ -44,3 +44,5 @@
 - 2026-12-04: GitHub のファイル一覧と index.html 冒頭を取得。約4.34MBのHTMLを確認。認証を別ファイル化する方針。Vercel のプロジェクト名と環境変数の設定先を確認。認証コード変更・動作確認は未実施。次は既存HTMLのマイページ実装箇所と対応する認証SDK・接続方式を確認する。
 
 - 2026-12-04: account.html、auth-client.mjs、api/auth-config.js、build-demo.cjs を追加、package.json と vercel.json を更新。SDK @neondatabase/auth 0.7.0-beta をビルドでバンドル。元 index.html の直接更新は通信エラーで失敗し、元 SHA が変わっていないことを確認。ビルド時にマイページへ認証画面リンクを挿入し、public に成果物と media を出力する方式に変更。ユーザー情報は専用画面に表示し、支援・投稿等のデモデータとは未接続。Vercel Preview の対象コミット c0b1e88ee114c0be6bdfee840300b61be9566abc は BUILDING を確認。ビルド・認証・メール送信・モバイルの成功は未確認。main は変更なし。
+
+- 2026-12-04: 認証設定APIの503を確認し、Vercelのdemo専用 NEON_AUTH_URL をNeon QuickstartのURLに修正。再デプロイ後API 200、ユーザー画面の表示成功。Neon trusted domains に個別Preview URLを追加後、ユーザーから認証番号メールの受信報告あり。既存コードにOTP入力がなかったため auth-client.mjs にOTP入力・再送・検証・既存未認証ユーザー向け導線を追加（767056e）。ビルドと実際のOTP認証は未確認。今後は既に許可済みの固定ブランチURL https://umaoshi-git-demo-umapi.vercel.app を優先して検証する。main変更なし。
