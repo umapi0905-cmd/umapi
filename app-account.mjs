@@ -9,13 +9,18 @@ async function favoritesRequest(body){
  const token=(await reply.json()).token;
  if(typeof token!=='string'||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token))throw Error('F03');
  const response=await fetch('/api/favorites',{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
- if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';throw Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));}
+ if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';throw Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));}
  const data=await response.json();if(!Array.isArray(data.favorites))throw Error('favorites');return data.favorites;
 }
 window.umapiToggleFavorite=async function(horseId){
- const a=window.umapiAccount;if(saving||a.state!=='member'||!Array.isArray(a.favorites))return;
- saving=true;a.favoriteMessage='保存しています…';if(typeof render==='function')render();
- try{a.favorites=await favoritesRequest({horseId,saved:!a.favorites.includes(horseId)});a.favoriteMessage='保存しました。';}catch{a.favoriteMessage='保存できませんでした。再読み込みして確認してください。';}finally{saving=false;if(window.umapiAccount===a&&typeof render==='function')render();}
+ const a=window.umapiAccount;
+ if(saving)return;
+ if(a.state==='guest'){location.href='/account';return;}
+ if(a.state!=='member'||!Array.isArray(a.favorites)){if(typeof toast==='function')toast('推し馬の情報を取得できません。再読み込みしてください。');return;}
+ if(!['solaris','dorado','meisa'].includes(horseId))return;
+ const desired=!a.favorites.includes(horseId);
+ saving=true;a.favoriteMessage='保存しています…';if(typeof toast==='function')toast('保存しています…');
+ try{a.favorites=await favoritesRequest({horseId,saved:desired});a.favoriteMessage='保存しました。';if(typeof toast==='function')toast(desired?'推し馬に登録しました':'推し馬の登録を解除しました');}catch{a.favoriteMessage='保存できませんでした。再読み込みして確認してください。';if(typeof toast==='function')toast('保存できませんでした。再試行してください。');}finally{saving=false;if(window.umapiAccount===a&&typeof render==='function')render();}
 };
 async function syncAccount(){
   try{
