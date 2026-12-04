@@ -3,6 +3,21 @@ const path = require('node:path');
 const out = path.join(__dirname,'public');
 fs.mkdirSync(out,{recursive:true});
 let original = fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+
+function replaceOnce(from,to){
+ if(original.split(from).length!==2)throw new Error('Favorites anchor not unique: '+from.slice(0,70));
+ original=original.replace(from,()=>to);
+}
+replaceOnce("oshi:['solaris','dorado','meisa']", "oshi:[]");
+replaceOnce("function isOshi(hid){ return S.user.oshi.includes(hid); }", "function isOshi(hid){ const a=window.umapiAccount; return a?.state==='member' && Array.isArray(a.favorites) && a.favorites.includes(hid); }");
+const legacyStart=original.indexOf("    case 'oshi': {");
+const legacyEnd=original.indexOf("    case 'gift':",legacyStart);
+if(legacyStart<0||legacyEnd<0||!original.slice(legacyStart,legacyEnd).includes('S.user.oshi.splice'))throw Error('Favorites action anchor missing');
+original=original.slice(0,legacyStart)+"    case 'oshi': { if(window.umapiToggleFavorite) window.umapiToggleFavorite(arg); else toast('アカウントを確認しています…'); return; }\n"+original.slice(legacyEnd);
+const auto="if (!isOshi(h.id)) S.user.oshi.push(h.id);";
+if(original.split(auto).length!==3)throw Error('Unexpected automatic favorite actions');
+original=original.split(auto).join('/* demo support does not change saved favorites */');
+
 const marker = 'function viewMe(){';
 if(original.split(marker).length !== 2) throw new Error('My page anchor not unique');
 const replacement = `function viewMe(){
@@ -11,7 +26,7 @@ const replacement = `function viewMe(){
   if(a.state==='error') return '<h1 class="page">マイページ</h1><div class="sec"><p>アカウント情報を取得できませんでした。</p><a class="btn primary" href="/account">アカウントを確認</a></div>';
   if(a.state!=='member') return '<h1 class="page">マイページ</h1><div class="sec"><h3>推し馬との毎日を、もっと楽しく。</h3><p class="mute" style="margin:12px 0">アカウントを作成して、推し馬を見つけよう。</p><a class="btn primary" style="display:block;text-align:center;text-decoration:none" href="/account">ログイン・新規登録</a></div>';
   const u=a.user;
-  return '<h1 class="page">マイページ</h1><div class="me"><div class="av">'+esc(Array.from(u.name||"馬")[0])+'</div><div><b>'+esc(u.name||"うまぴユーザー")+'</b><small>メール認証済み</small></div></div><div class="sec"><h3>推し馬</h3>'+(Array.isArray(a.favorites)?'<p class="mute">登録済み '+a.favorites.length+'頭</p>'+[['solaris','ソラリス'],['dorado','ドラド'],['meisa','メイサ']].map(([id,name])=>'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0"><b>'+name+'</b><button type="button" class="btn soft" aria-pressed="'+a.favorites.includes(id)+'" onclick="window.umapiToggleFavorite(&quot;'+id+'&quot;)">'+(a.favorites.includes(id)?'♥ 登録済み':'♡ 推し馬に登録')+'</button></div>').join(''):'<p class="mute">推し馬の保存情報を取得できませんでした。</p>')+'<p class="mute" role="status">'+esc(a.favoriteMessage||'')+'</p><button class="btn soft" data-act="tab" data-arg="discover">推し馬をさがす</button></div><div class="sec"><h3>支援履歴</h3><p class="mute">実際の支援履歴は決済機能の導入後に表示されます。</p></div><div class="sec"><h3>アカウント設定</h3><a class="btn soft" style="display:block;text-align:center;text-decoration:none" href="/account">アカウント情報・ログアウト</a></div><div class="sec"><p class="mute" style="font-size:12px">デモ版：ほかの画面の支援・投稿・いいねは試用データであり、アカウントには保存されません。</p></div>';
+  return '<h1 class="page">マイページ</h1><div class="me"><div class="av">'+esc(Array.from(u.name||"馬")[0])+'</div><div><b>'+esc(u.name||"うまぴユーザー")+'</b><small>メール認証済み</small></div></div><div class="sec"><h3>推し馬</h3>'+(Array.isArray(a.favorites)?'<p class="mute">登録済み '+a.favorites.length+'頭</p>'+(a.favorites.length?'':'<p class="mute">まだ推し馬がいません。</p>')+a.favorites.map(id=>{const h=H(id);return h?'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0"><button class="row grow" data-act="horse" data-arg="'+id+'">'+avatar(h,'',40)+'<b>'+esc(h.name)+'</b></button><button type="button" class="btn soft" data-act="oshi" data-arg="'+id+'" aria-pressed="true">♥ 登録済み</button></div>':'';}).join(''):'<p class="mute">推し馬の保存情報を取得できませんでした。</p>')+'<p class="mute" role="status">'+esc(a.favoriteMessage||'')+'</p><button class="btn soft" data-act="tab" data-arg="discover">推し馬をさがす</button></div><div class="sec"><h3>支援履歴</h3><p class="mute">実際の支援履歴は決済機能の導入後に表示されます。</p></div><div class="sec"><h3>アカウント設定</h3><a class="btn soft" style="display:block;text-align:center;text-decoration:none" href="/account">アカウント情報・ログアウト</a></div><div class="sec"><p class="mute" style="font-size:12px">デモ版：ほかの画面の支援・投稿・いいねは試用データであり、アカウントには保存されません。</p></div>';
 }
 function viewMeLegacy(){`;
 original=original.replace(marker,replacement);
