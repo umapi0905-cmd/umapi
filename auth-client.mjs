@@ -37,6 +37,7 @@ async function refresh(){
   $('member-email').textContent=user?.email??'';
   $('verified').textContent=user?.emailVerified?'メール認証済み':'メール認証が必要です';
   $('member-resend').hidden=!!user?.emailVerified;
+  closeEdit();
   $('password').value='';
   return user;
 }
@@ -91,6 +92,25 @@ $('otp-form').addEventListener('submit',event=>{
 });
 $('otp-resend').addEventListener('click',()=>run(()=>resend($('otp-email').value.trim())));
 $('otp-back').addEventListener('click',()=>run(async()=>{signup=false;setMode();$('email').value=$('otp-email').value;await refresh();if(user&&!user.emailVerified){const result=await auth.signOut();if(result.error)throw new Error('logout');await refresh();}status('ログインしてください。');}));
+const edit=document.createElement('form');
+edit.id='profile-edit';edit.hidden=true;
+edit.innerHTML='<label for="profile-name">ニックネーム</label><input id="profile-name" autocomplete="nickname" maxlength="80" required><p class="hint">アプリ内で表示される名前です。</p><button type="submit">保存する</button><button type="button" class="link" id="profile-cancel">キャンセル</button>';
+const editButton=document.createElement('button');
+editButton.type='button';editButton.className='secondary';editButton.textContent='プロフィールを編集';
+$('member-resend').before(editButton,edit);
+editButton.addEventListener('click',()=>{if(!user?.emailVerified)return;edit.hidden=false;editButton.hidden=true;$('profile-name').value=user.name||'';$('profile-name').focus();status('');});
+function closeEdit(){edit.hidden=true;editButton.hidden=!user?.emailVerified;$('profile-name').value='';}
+$('profile-cancel').addEventListener('click',closeEdit);
+edit.addEventListener('submit',event=>{event.preventDefault();run(async()=>{
+  if(!user?.emailVerified){closeEdit();return;}
+  const name=$('profile-name').value.trim();
+  if(!name||name.length>80){status('ニックネームを1〜80文字で入力してください。');return;}
+  const result=await auth.updateUser({name});
+  if(result.error){status('保存できませんでした。もう一度お試しください。');return;}
+  await refresh();
+  if(user?.name!==name){status('保存結果を確認できませんでした。画面を再読み込みしてください。');return;}
+  closeEdit();status('プロフィールを保存しました。');
+});});
 $('logout').addEventListener('click',()=>run(async()=>{
   const result=await auth.signOut();if(result.error)throw new Error('logout');
   await refresh();status('ログアウトしました。');
