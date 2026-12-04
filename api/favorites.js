@@ -22,6 +22,7 @@ module.exports = async function(req,res){
   await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_favorites (user_id text NOT NULL, horse_id text NOT NULL CHECK (horse_id IN ('solaris','dorado','meisa')), followed_at timestamptz DEFAULT now(), PRIMARY KEY(user_id,horse_id))`;
   await sql`ALTER TABLE public.umapi_demo_favorites ADD COLUMN IF NOT EXISTS followed_at timestamptz`;
   await sql`ALTER TABLE public.umapi_demo_favorites ALTER COLUMN followed_at SET DEFAULT now()`;
+  await sql`UPDATE public.umapi_demo_favorites SET followed_at=now() WHERE user_id=${id} AND followed_at IS NULL`;
   stage='write';
   if(req.method==='POST'){
    const {horseId,saved}=req.body||{};
