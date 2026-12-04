@@ -1,10 +1,13 @@
 import { createAuthClient } from '@neondatabase/auth';
 window.umapiAccount={state:'loading'};
-let client, saving=false;
+let client, authBase, saving=false;
 async function favoritesRequest(body){
  const session=await client.getSession();
- const token=await client.getJWTToken();
- if(session.error||!token)throw Error('F01');
+ if(session.error||!session.data?.user?.emailVerified)throw Error('F01');
+ const reply=await fetch(authBase.replace(/\/$/,'')+'/token',{credentials:'include',cache:'no-store'});
+ if(!reply.ok)throw Error('F02');
+ const token=(await reply.json()).token;
+ if(typeof token!=='string'||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token))throw Error('F03');
  const response=await fetch('/api/favorites',{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';throw Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));}
  const data=await response.json();if(!Array.isArray(data.favorites))throw Error('favorites');return data.favorites;
@@ -19,12 +22,13 @@ async function syncAccount(){
     const response=await fetch('/api/auth-config',{cache:'no-store'});
     if(!response.ok) throw new Error('config');
     const {authUrl}=await response.json();
+    authBase=authUrl;
     const auth=client=createAuthClient(authUrl);
     const result=await auth.getSession();
     if(result.error) throw new Error('session');
     const user=result.data?.user;
     window.umapiAccount=user?.emailVerified?{state:'member',user:{name:String(user.name||'')}}:{state:'guest'};
-    if(window.umapiAccount.state==='member'){try{window.umapiAccount.favorites=await favoritesRequest();}catch(e){window.umapiAccount.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。（'+(/^F(?:01|[0-9]{3})(?: \/ [a-z]+)?(?: \/ [A-Z0-9]{5})?$/.test(e.message)?e.message:'F00')+'）';}}
+    if(window.umapiAccount.state==='member'){try{window.umapiAccount.favorites=await favoritesRequest();}catch(e){window.umapiAccount.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。（'+(/^F(?:0[123]|[0-9]{3})(?: \/ [a-z]+)?(?: \/ [A-Z0-9]{5})?$/.test(e.message)?e.message:'F00')+'）';}}
   }catch{window.umapiAccount={state:'error'};}
   if(typeof render==='function')render();
 }
