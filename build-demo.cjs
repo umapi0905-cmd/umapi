@@ -2,10 +2,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const out = path.join(__dirname,'public');
 fs.mkdirSync(out,{recursive:true});
-const original = fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
-const marker = '<h1 class="page">マイページ</h1>';
+let original = fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+const marker = 'function viewMe(){';
 if(original.split(marker).length !== 2) throw new Error('My page anchor not unique');
-const addition = '<div class="sec"><h3>うまぴアカウント</h3><a class="btn" href="/account" style="display:block;text-align:center;background:var(--turf);color:white;text-decoration:none">新規登録・ログイン・アカウント確認</a><p class="mute" style="font-size:12px;margin-top:8px">以下の支援履歴や推し馬はデモ用サンプルです。登録アカウントのデータとは別です。</p></div>';
-fs.writeFileSync(path.join(out,'index.html'),original.replace(marker,marker+'\n'+addition));
+const replacement = `function viewMe(){
+  const a=window.umapiAccount;
+  if(!a || a.state==='loading') return '<h1 class="page">マイページ</h1><div class="sec"><p role="status">アカウントを確認しています…</p></div>';
+  if(a.state==='error') return '<h1 class="page">マイページ</h1><div class="sec"><p>アカウント情報を取得できませんでした。</p><a class="btn primary" href="/account">アカウントを確認</a></div>';
+  if(a.state!=='member') return '<h1 class="page">マイページ</h1><div class="sec"><h3>推し馬との毎日を、もっと楽しく。</h3><p class="mute" style="margin:12px 0">アカウントを作成して、推し馬を見つけよう。</p><a class="btn primary" style="display:block;text-align:center;text-decoration:none" href="/account">ログイン・新規登録</a></div>';
+  const u=a.user;
+  return '<h1 class="page">マイページ</h1><div class="me"><div class="av">'+esc(Array.from(u.name||"馬")[0])+'</div><div><b>'+esc(u.name||"うまぴユーザー")+'</b><small>メール認証済み</small></div></div><div class="sec"><h3>推し馬</h3><p class="mute" style="margin:8px 0">アカウントへの保存機能は準備中です。</p><button class="btn soft" data-act="tab" data-arg="discover">推し馬をさがす</button></div><div class="sec"><h3>支援履歴</h3><p class="mute">実際の支援履歴は決済機能の導入後に表示されます。</p></div><div class="sec"><h3>アカウント設定</h3><a class="btn soft" style="display:block;text-align:center;text-decoration:none" href="/account">アカウント情報・ログアウト</a></div><div class="sec"><p class="mute" style="font-size:12px">デモ版：ほかの画面の支援・投稿・いいねは試用データであり、アカウントには保存されません。</p></div>';
+}
+function viewMeLegacy(){`;
+original=original.replace(marker,replacement);
+const end='</body>';
+if(original.split(end).length!==2)throw new Error('Body anchor not unique');
+original=original.replace(end,'<script type="module" src="/app-account.bundle.js"></script>'+end);
+fs.writeFileSync(path.join(out,'index.html'),original);
 for(const file of ['account.html','umapi-data-source-cleanup.html']) fs.copyFileSync(path.join(__dirname,file),path.join(out,file));
 fs.cpSync(path.join(__dirname,'media'),path.join(out,'media'),{recursive:true});
