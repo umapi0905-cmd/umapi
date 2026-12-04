@@ -4,9 +4,9 @@ let client, saving=false;
 async function favoritesRequest(body){
  const session=await client.getSession();
  const token=session.data?.session?.token;
- if(session.error||!token)throw Error('auth');
+ if(session.error||!token)throw Error('F01');
  const response=await fetch('/api/favorites',{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
- if(!response.ok)throw Error('favorites');
+ if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';throw Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));}
  const data=await response.json();if(!Array.isArray(data.favorites))throw Error('favorites');return data.favorites;
 }
 window.umapiToggleFavorite=async function(horseId){
@@ -24,7 +24,7 @@ async function syncAccount(){
     if(result.error) throw new Error('session');
     const user=result.data?.user;
     window.umapiAccount=user?.emailVerified?{state:'member',user:{name:String(user.name||'')}}:{state:'guest'};
-    if(window.umapiAccount.state==='member'){try{window.umapiAccount.favorites=await favoritesRequest();}catch{window.umapiAccount.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。';}}
+    if(window.umapiAccount.state==='member'){try{window.umapiAccount.favorites=await favoritesRequest();}catch(e){window.umapiAccount.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。（'+(/^F(?:01|[0-9]{3})(?: \/ [a-z]+)?(?: \/ [A-Z0-9]{5})?$/.test(e.message)?e.message:'F00')+'）';}}
   }catch{window.umapiAccount={state:'error'};}
   if(typeof render==='function')render();
 }
