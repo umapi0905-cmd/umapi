@@ -10,6 +10,6 @@
     "esbuild": "0.25.12"
   },
   "scripts": {
-    "build": "node build-demo.cjs && esbuild auth-client.mjs --bundle --platform=browser --format=esm --outfile=public/auth.bundle.js"
+    "build": "node build-demo.cjs && esbuild auth-client.mjs --bundle --platform=browser --format=esm --outfile=public/auth.bundle.js && esbuild app-account.mjs --bundle --platform=browser --format=esm --outfile=public/app-account.bundle.js"
   }
 }
