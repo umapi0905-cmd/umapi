@@ -1,21 +1,21 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>うまぴ｜アカウント</title>
 <style>
-:root{font-family:"Hiragino Sans","Yu Gothic",Meiryo,system-ui,sans-serif;color:#1f2a24;background:#eaf2ec}
-*{box-sizing:border-box}body{margin:0;padding:24px 16px}main{max-width:430px;margin:24px auto;background:#fcfcfa;border:1px solid #e1e8e3;border-radius:22px;padding:24px}h1{font-size:25px;color:#1b3a2d}a{color:#2e6b4f}label{display:block;margin:16px 0 5px;font-size:14px}input{width:100%;font:inherit;padding:12px;border:1px solid #aab9af;border-radius:10px}button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:12px 16px;background:#1b3a2d;color:white;margin-top:14px;width:100%}button.secondary{background:#eaf2ec;color:#1b3a2d}button:disabled{opacity:.5;cursor:wait}small,p{line-height:1.7}#status{overflow-wrap:anywhere;font-size:14px} [hidden]{display:none!important}
+:root{font-family:"Hiragino Sans","Yu Gothic",Meiryo,system-ui,sans-serif;color:#20362b;background:#eef4ef;line-height:1.6}*{box-sizing:border-box}body{margin:0;padding:clamp(12px,4vw,32px)}main{max-width:420px;margin:clamp(0px,5vh,48px) auto;background:#fff;border:1px solid #dce7df;border-radius:24px;padding:clamp(20px,6vw,32px)}a{color:#285c43;text-underline-offset:3px}h1,h2,p{margin:0}h1{font-size:32px;letter-spacing:.04em}h2{font-size:23px;line-height:1.4;margin:12px 0 8px}header{text-align:center;padding:24px 0 20px}header p,.hint,small{color:#52665a;font-size:13px}label{display:block;margin:16px 0 6px;font-size:14px;font-weight:600}input{width:100%;font:inherit;font-size:16px;min-height:50px;padding:12px;border:1px solid #9eafa3;border-radius:12px;background:#fff;color:#20362b}input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #b89338;outline-offset:3px}button,.primary-link{display:block;font:inherit;font-weight:600;cursor:pointer;border:1px solid transparent;border-radius:12px;padding:13px 16px;background:#1b3a2d;color:white;margin-top:14px;width:100%;min-height:48px;text-align:center;text-decoration:none}button.secondary{background:white;color:#1b3a2d;border-color:#668271}button.link{background:transparent;color:#285c43;border:0;font-size:14px;padding:8px;min-height:44px;margin-top:4px}button:disabled{opacity:.55;cursor:wait}#status{overflow-wrap:anywhere;font-size:14px;background:#edf5ee;border-radius:10px;padding:10px 12px;margin:0 0 16px}#status:empty{display:none}.password-wrap{position:relative}.password-wrap input{padding-right:76px}.password-wrap button{position:absolute;right:4px;top:3px;width:auto;margin:0;padding:8px;min-height:44px;background:white;color:#285c43;font-size:13px}.hint{margin-top:6px}.separator{border-top:1px solid #dce7df;margin:24px 0 12px}.avatar{display:grid;place-items:center;margin:12px auto;background:#e5eee6;color:#1b3a2d;width:68px;height:68px;border-radius:50%;font-size:28px;font-weight:bold}.center{text-align:center}#member-email{overflow-wrap:anywhere}#verified{font-size:14px;color:#285c43;margin:8px 0 20px}#otp-code{letter-spacing:.45em;text-align:center;font-size:24px;font-variant-numeric:tabular-nums}#otp-email[readonly]{background:#f2f6f2;border-color:#dce7df}footer{margin-top:26px;text-align:center;font-size:12px;color:#52665a}[hidden]{display:none!important}
 </style></head><body><main>
-<a href="/">← うまぴに戻る</a><h1>うまぴ アカウント</h1>
-<p><small>デモ版・認証テスト。支援や投稿の履歴はまだアカウントに保存されません。</small></p>
-<p id="status" role="status" aria-live="polite">認証サービスに接続しています。</p>
+<a href="/" aria-label="うまぴのホームに戻る">← ホームに戻る</a>
+<header><h1>うまぴ</h1><p>推し馬と、もっと近くに。</p></header>
+<p id="status" role="status" aria-live="polite">接続しています…</p>
 <section id="guest" hidden>
-<h2 id="form-title">ログイン</h2>
-<form id="credentials"><div id="name-row" hidden><label for="name">表示名</label><input id="name" autocomplete="nickname" maxlength="80"></div>
-<label for="email">メールアドレス</label><input id="email" type="email" autocomplete="email" required maxlength="254">
-<label for="password">パスワード</label><input id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
+<h2 id="form-title">ログイン</h2><p id="form-description" class="hint">おかえりなさい。推し馬の毎日を楽しもう。</p>
+<form id="credentials"><div id="name-row" hidden><label for="name">ニックネーム</label><input id="name" autocomplete="nickname" maxlength="80"><p class="hint">アプリ内で表示される名前です。</p></div>
+<label for="email">メールアドレス</label><input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required maxlength="254">
+<label for="password">パスワード</label><div class="password-wrap"><input id="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"><button id="password-toggle" type="button" aria-controls="password" aria-pressed="false">表示</button></div><p id="password-hint" class="hint" hidden>8文字以上で設定してください。</p>
 <button id="submit" type="submit">ログイン</button></form>
-<button id="switch" class="secondary" type="button">新規登録はこちら</button>
-<button id="resend" class="secondary" type="button">認証メールを再送</button>
+<div class="separator"></div><button id="switch" class="secondary" type="button">新しいアカウントを作成</button>
+<button id="resend" class="link" type="button">認証メールを再送</button>
 </section>
-<section id="member" hidden><h2>アカウント情報</h2><p id="member-name"></p><p id="member-email"></p><p id="verified"></p><button id="member-resend" class="secondary" type="button" hidden>認証メールを再送</button><button id="logout" type="button">ログアウト</button></section>
+<section id="member" hidden><div class="center"><div class="avatar" id="member-avatar" aria-hidden="true">馬</div><h2 id="member-name"></h2><p id="member-email" class="hint"></p><p id="verified"></p></div><a class="primary-link" href="/">うまぴを楽しむ</a><button id="member-resend" class="secondary" type="button" hidden>認証メールを再送</button><button id="logout" class="secondary" type="button">ログアウト</button></section>
+<footer>デモ版｜投稿・支援履歴の保存は準備中です。</footer>
 <noscript>JavaScriptを有効にしてください。</noscript></main>
 <script type="module" src="/auth.bundle.js"></script></body></html>
