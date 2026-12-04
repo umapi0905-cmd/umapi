@@ -7,6 +7,39 @@ const otpSection=document.createElement('section');
 otpSection.hidden=true;
 otpSection.innerHTML='<h2>メールを確認してください</h2><p class="hint">メールに届いた6桁の認証番号を入力してください。</p><form id="otp-form"><label for="otp-email">メールアドレス</label><input id="otp-email" type="email" required autocomplete="email"><label for="otp-code">認証番号</label><input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button type="submit">認証する</button></form><button id="otp-resend" type="button" class="secondary">認証番号を再送</button><button id="otp-back" type="button" class="link">メールアドレスを変更・ログイン画面へ</button>';
 $('guest').after(otpSection);
+
+const resetSection=document.createElement('section');
+resetSection.hidden=true;
+resetSection.innerHTML='<h2>パスワード再設定</h2><p class="hint" id="reset-hint">登録したメールアドレスを入力してください。</p><form id="reset-request"><label for="reset-email">メールアドレス</label><input id="reset-email" type="email" autocomplete="email" required maxlength="254"><button type="submit">認証番号を送信</button></form><form id="reset-confirm" hidden><label for="reset-code">メールに届いた6桁の認証番号</label><input id="reset-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><label for="reset-password">新しいパスワード</label><div class="password-wrap"><input id="reset-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><button id="reset-toggle" type="button" aria-pressed="false">表示</button></div><p class="hint">8文字以上で設定してください。</p><label for="reset-repeat">新しいパスワード（確認）</label><input id="reset-repeat" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><button type="submit">パスワードを変更</button><button id="reset-resend" class="link" type="button">認証番号を再送</button></form><button id="reset-back" class="link" type="button">ログインに戻る</button>';
+$('guest').after(resetSection);
+const forgot=document.createElement('button');
+forgot.type='button';forgot.className='link';forgot.textContent='パスワードを忘れた方はこちら';
+$('credentials').after(forgot);
+let resetEmail='', resetUntil=0;
+function clearReset(){ $('reset-code').value='';$('reset-password').value='';$('reset-repeat').value='';$('reset-password').type='password';$('reset-repeat').type='password';$('reset-toggle').textContent='表示';$('reset-toggle').setAttribute('aria-pressed','false'); }
+forgot.addEventListener('click',()=>{if(busy)return;clearReset();$('reset-email').value=$('email').value.trim();$('password').value='';$('guest').hidden=true;resetSection.hidden=false;$('reset-request').hidden=false;$('reset-confirm').hidden=true;$('reset-hint').textContent='登録したメールアドレスを入力してください。';status('');$('reset-email').focus();});
+$('reset-back').addEventListener('click',()=>{clearReset();resetSection.hidden=true;signup=false;setMode();$('guest').hidden=false;status('');});
+$('reset-toggle').addEventListener('click',()=>{const show=$('reset-password').type==='password';$('reset-password').type=$('reset-repeat').type=show?'text':'password';$('reset-toggle').textContent=show?'隠す':'表示';$('reset-toggle').setAttribute('aria-pressed',String(show));});
+$('reset-code').addEventListener('input',()=>{$('reset-code').value=$('reset-code').value.replace(/[０-９]/g,c=>String(c.charCodeAt(0)-65296)).replace(/[^0-9]/g,'').slice(0,6);});
+async function sendReset(email){
+ if(Date.now()<resetUntil){status('再送は60秒ほど時間をおいてください。');return;}
+ resetUntil=Date.now()+60000;
+ const result=await auth.forgetPassword.emailOtp({email});
+ if(result.error && !['USER_NOT_FOUND','EMAIL_NOT_FOUND'].includes(result.error.code)){status('送信できませんでした。時間をおいて再試行してください。');return;}
+ resetEmail=email;$('reset-request').hidden=true;$('reset-confirm').hidden=false;clearReset();
+ $('reset-hint').textContent='登録済みの場合、認証番号が届きます。迷惑メールフォルダもご確認ください。';
+ status('');$('reset-code').focus();
+}
+$('reset-request').addEventListener('submit',e=>{e.preventDefault();run(()=>sendReset($('reset-email').value.trim()));});
+$('reset-resend').addEventListener('click',()=>run(()=>sendReset(resetEmail)));
+$('reset-confirm').addEventListener('submit',e=>{e.preventDefault();run(async()=>{
+ const password=$('reset-password').value;
+ if(password!==$('reset-repeat').value){status('パスワードが一致しません。');return;}
+ const result=await auth.emailOtp.resetPassword({email:resetEmail,otp:$('reset-code').value,password});
+ if(result.error){status('変更できませんでした。認証番号や有効期限を確認し、必要なら再送してください。');return;}
+ clearReset();resetSection.hidden=true;signup=false;setMode();$('email').value=resetEmail;await refresh();status('パスワードを変更しました。新しいパスワードでログインしてください。');
+});});
+
 function showOtp(email){
   pendingEmail=email||'';
   $('otp-email').value=pendingEmail; $('otp-email').readOnly=!!pendingEmail;
@@ -17,6 +50,7 @@ function showOtp(email){
   $('otp-code').focus();
 }
 function setMode(){
+  forgot.hidden=signup;
   $('form-title').textContent=signup?'うまぴをはじめよう':'ログイン';
   $('form-description').textContent=signup?'必要な情報は3つだけ。':'おかえりなさい。推し馬の毎日を楽しもう。';
   $('password-hint').hidden=!signup;
@@ -31,7 +65,7 @@ async function refresh(){
   const result=await auth.getSession();
   if(result.error) throw new Error('session');
   user=result.data?.user??null;
-  otpSection.hidden=true; $('guest').hidden=!!user; $('member').hidden=!user;
+  resetSection.hidden=true; otpSection.hidden=true; $('guest').hidden=!!user; $('member').hidden=!user;
   $('member-name').textContent=user?.name??'';
   $('member-avatar').textContent=Array.from(user?.name||'馬')[0];
   $('member-email').textContent=user?.email??'';
