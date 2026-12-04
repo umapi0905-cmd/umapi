@@ -3,7 +3,7 @@ window.umapiAccount={state:'loading'};
 let client, saving=false;
 async function favoritesRequest(body){
  const session=await client.getSession();
- const token=session.data?.session?.token;
+ const token=await client.getJWTToken();
  if(session.error||!token)throw Error('F01');
  const response=await fetch('/api/favorites',{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';throw Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));}
