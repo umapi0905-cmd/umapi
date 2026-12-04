@@ -3,13 +3,19 @@ const allowed = new Set(['solaris','dorado','meisa']);
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method)) return res.status(405).json({error:'method'});
- const match=/^Bearer ([A-Za-z0-9._~+\/=-]{16,512})$/.exec(req.headers.authorization||'');
+ const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(req.headers.authorization||'');
  if(!match) return res.status(401).json({error:'auth'});
  let stage='database';
  try{
   const sql=neon(process.env.DATABASE_URL);
   stage='session';
-  const rows=await sql`SELECT u.id::text AS id FROM neon_auth.session s JOIN neon_auth."user" u ON u.id=s."userId" WHERE s.token=${match[1]} AND s."expiresAt">now() AND u."emailVerified"=true LIMIT 1`;
+  const {createRemoteJWKSet,jwtVerify}=await import('jose');
+  const base=new URL(process.env.NEON_AUTH_URL);
+  const jwks=createRemoteJWKSet(new URL(base.href.replace(/\/$/,'')+'/ .well-known/jwks.json'.replace(' ','')));
+  let payload;
+  try{({payload}=await jwtVerify(match[1],jwks,{issuer:base.origin,requiredClaims:['sub','exp'],algorithms:['EdDSA','RS256','ES256']}));}catch(e){console.warn('favorites JWT verification failed',e.code||'unknown');return res.status(401).json({error:'auth',stage:'session'});}
+  if(typeof payload.sub!=='string'||!payload.sub)return res.status(401).json({error:'auth'});
+  const rows=await sql`SELECT id::text AS id FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth'});
   const id=rows[0].id;
   stage='table';
