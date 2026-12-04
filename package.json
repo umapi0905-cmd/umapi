@@ -3,6 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "@neondatabase/serverless": "^1.0.0"
+    "@neondatabase/serverless": "^1.0.0",
+    "@neondatabase/auth": "0.7.0-beta"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "scripts": {
+    "build": "esbuild auth-client.mjs --bundle --platform=browser --format=esm --outfile=auth.bundle.js"
   }
 }
