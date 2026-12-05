@@ -97,6 +97,10 @@ const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:ima
 async function getPosts(body){const data=await accountRequest('/api/posts',body);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');return data.posts;}
 const postEscape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const horseNames={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
+const reactionIcons={like:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',comments:'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3h.5a8.5 8.5 0 0 1 8 8z"/>',repost:'<path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/>'};
+function reactionButton(p,kind,label,count,active=false){
+ return '<button type="button" data-fan-post="'+kind+'" data-post-id="'+p.id+'" aria-label="'+label+'" '+(kind==='comments'?'':'aria-pressed="'+active+'"')+' style="display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 10px;border:0;background:transparent;color:'+(active?(kind==='like'?'#d84463':'#258354'):'#63716a')+';font:inherit;cursor:pointer"><svg width="22" height="22" viewBox="0 0 24 24" fill="'+(active&&kind==='like'?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+reactionIcons[kind]+'</svg><span>'+Number(count||0)+'</span></button>';
+}
 window.umapiFanFeed=function(){
  const a=window.umapiAccount;
  let h='<section class="sec" style="padding-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">みんなの投稿</h3><button type="button" class="btn primary sm" id="umapi-compose-fan">＋ 投稿する</button></div>';
@@ -109,7 +113,7 @@ window.umapiFanFeed=function(){
   if(!/^[0-9a-f-]{36}$/i.test(p.id))continue;
   const photo=postPhoto(p.photo);
   const when=new Date(p.created_at);
-  h+='<article style="padding:14px 0;border-bottom:1px solid var(--line)"><div class="row" style="justify-content:space-between"><div class="grow"><b style="overflow-wrap:anywhere">'+postEscape(p.author)+'</b><p class="mute" style="font-size:12px">'+postEscape((p.horse_ids||[p.horse_id]).map(id=>horseNames[id]).filter(Boolean).join('・'))+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+'</p></div><button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo?'<img loading="lazy" alt="投稿写真" src="'+photo+'" style="width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:10px">':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p></article>';
+  h+='<article style="padding:14px 0;border-bottom:1px solid var(--line)">'+(p.repost_author?'<p style="color:#63716a;font-size:12px;margin:0 0 8px">↻ '+postEscape(p.repost_author)+' が再投稿</p>':'')+'<div class="row" style="justify-content:space-between"><div class="grow"><b style="overflow-wrap:anywhere">'+postEscape(p.author)+'</b><p class="mute" style="font-size:12px">'+postEscape((p.horse_ids||[p.horse_id]).map(id=>horseNames[id]).filter(Boolean).join('・'))+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+'</p></div><button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo?'<img loading="lazy" alt="投稿写真" src="'+photo+'" style="width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:10px">':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
  }
  return h+'</section>';
 };
@@ -169,10 +173,28 @@ function openFanComposer(){
  form.onsubmit=async e=>{e.preventDefault();if(busy||processing)return;const body=q('body').value.trim();if(!body&&!photo){q('status').textContent='文章または写真を追加してください。';return;}busy=true;controls();q('status').textContent='投稿しています…';const ok=await refreshPosts({action:'create',id:postId,horseIds:Array.from(form.querySelectorAll('input[name=horse]:checked'),el=>el.value),body,photo});busy=false;controls();if(ok){d.close();if(typeof toast==='function')toast('投稿しました');}else q('status').textContent='投稿結果を確認できませんでした。もう一度お試しください。'+(a.postError?'（'+a.postError+'）':'');};
  d.showModal();
 }
+async function openFanComments(postId){
+ if(document.getElementById('umapi-fan-comments'))return;
+ const d=document.createElement('dialog');d.id='umapi-fan-comments';d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 24px));max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:18px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
+ d.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e5e9e6;padding-bottom:10px"><h2 style="margin:0;font-size:18px">コメント</h2><button type="button" id="fc-close" aria-label="閉じる" style="border:0;background:transparent;font-size:24px;min-width:44px;min-height:44px">×</button></div><div id="fc-list" style="min-height:100px;padding:12px 0"></div><form style="display:flex;gap:8px;align-items:center"><textarea id="fc-body" aria-label="コメント本文" maxlength="500" rows="2" placeholder="コメントを入力…" style="flex:1;min-width:0;border:1px solid #dce4de;border-radius:12px;padding:10px;font:inherit"></textarea><button type="submit" class="btn primary sm">送信</button></form><p id="fc-status" role="status" style="font-size:12px"></p>';
+ document.body.append(d);const q=id=>d.querySelector('#fc-'+id),form=d.querySelector('form');let busy=false,commentId=crypto.randomUUID();
+ const controls=()=>{for(const el of form.elements)el.disabled=busy;q('close').disabled=busy;for(const el of q('list').querySelectorAll('button'))el.disabled=busy;};
+ async function load(action='comments',extra={}){
+  if(busy)return false;busy=true;controls();q('status').textContent='読み込み中…';
+  try{const data=await accountRequest('/api/posts',{action,id:postId,...extra});if(!Array.isArray(data.comments))throw Error('comments');
+   q('list').innerHTML=data.comments.length?data.comments.map(c=>/^[0-9a-f-]{36}$/i.test(c.id)?'<div style="padding:12px 0;border-bottom:1px solid #eef1ee"><div style="display:flex;justify-content:space-between;gap:8px"><b style="overflow-wrap:anywhere">'+postEscape(c.author)+'</b><button type="button" class="btn soft sm" data-comment="'+c.id+'" data-kind="'+(c.mine?'deleteComment':'reportComment')+'">'+(c.mine?'削除':'通報')+'</button></div><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+postEscape(c.body)+'</p></div>':'').join(''):'<p class="mute">まだコメントはありません。</p>';
+   q('status').textContent='';if(action!=='comments')await refreshPosts();return true;
+  }catch(e){q('status').textContent='コメントを処理できませんでした。再試行してください。（'+e.message+'）';return false;}finally{busy=false;controls();}
+ }
+ q('close').onclick=()=>d.close();d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});d.addEventListener('close',()=>d.remove());
+ form.onsubmit=async e=>{e.preventDefault();const body=q('body').value.trim();if(!body||busy)return;if(await load('comment',{body,commentId})){q('body').value='';commentId=crypto.randomUUID();}};
+ q('list').onclick=async e=>{const b=e.target.closest('[data-comment]');if(!b||busy)return;if(confirm(b.dataset.kind==='deleteComment'?'コメントを削除しますか？':'コメントを通報して非表示にしますか？'))await load(b.dataset.kind,{commentId:b.dataset.comment});};
+ d.showModal();await load();
+}
 document.addEventListener('click',async e=>{
  if(e.target.closest?.('#umapi-compose-fan'))openFanComposer();
  else if(e.target.closest?.('#umapi-refresh-posts'))await refreshPosts();
- else{const b=e.target.closest?.('[data-fan-post]');if(!b||postBusy)return;const action=b.dataset.fanPost;if(!['delete','report'].includes(action))return;if(!confirm(action==='delete'?'この投稿を削除しますか？':'この投稿を通報して非表示にしますか？'))return;const ok=await refreshPosts({action,id:b.dataset.postId});if(ok&&typeof toast==='function')toast(action==='delete'?'削除しました':'通報を受け付けました');}
+ else{const b=e.target.closest?.('[data-fan-post]');if(!b||postBusy)return;const action=b.dataset.fanPost;const p=window.umapiAccount?.posts?.find(p=>p.id===b.dataset.postId);if(!p)return;if(action==='comments'){await openFanComments(p.id);return;}if(['like','repost'].includes(action)){const active=!(action==='like'?p.liked:p.reposted);if(action==='repost'&&active&&!confirm('この投稿をタイムラインで再投稿しますか？'))return;await refreshPosts({action,id:p.id,active});return;}if(!['delete','report'].includes(action))return;if(!confirm(action==='delete'?'この投稿を削除しますか？':'この投稿を通報して非表示にしますか？'))return;const ok=await refreshPosts({action,id:b.dataset.postId});if(ok&&typeof toast==='function')toast(action==='delete'?'削除しました':'通報を受け付けました');}
 });
 
 syncAccount();
