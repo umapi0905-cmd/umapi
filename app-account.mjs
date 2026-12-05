@@ -147,17 +147,85 @@ async function loadManagerMedia(a,startupToken){
 }
 function refreshManagerMedia(){const a=window.umapiAccount;if(a?.state==='member'&&!document.hidden)void loadManagerMedia(a);}
 window.addEventListener('focus',refreshManagerMedia);setInterval(refreshManagerMedia,60000);
+// Reels use a single visible player, with at most one upcoming video prefetched.
 window.umapiReelsView=function(){
  const a=window.umapiAccount;
- let h='<div class="sec" style="background:#fff"><h1 class="page">馬のリール</h1><p class="mute" style="margin:8px 0">管理者が届ける馬の日常。縦にスクロールして動画を選べます。</p>';
+ let h='<div class="sec" style="background:#fff"><h1 class="page">馬のリール</h1>';
  if(a?.state==='loading')return h+'<p>読み込み中…</p></div>';
  if(a?.state!=='member')return h+'<a class="btn primary" href="/account">ログインして見る</a></div>';
- h+='<button type="button" id="umapi-media-refresh" class="btn soft sm">更新</button></div>';
  const rows=managerMediaRows(a).filter(p=>p.reel_at&&p.has_video).sort((x,y)=>Date.parse(y.reel_at)-Date.parse(x.reel_at));
- if(!Array.isArray(a.managerMedia)||a.managerMediaError)return h+'<div class="sec"><p class="mute">'+(a.managerMediaError?'動画一覧を取得できませんでした。更新してください。':'読み込み中…')+'</p></div>';
- if(!rows.length)return h+'<div class="sec"><p class="mute">まだ管理者のリール投稿はありません。</p></div>';
- return h+'<div style="background:#111;color:#fff;padding:0 12px 12px">'+rows.map(p=>'<article style="min-height:360px;display:flex;flex-direction:column;justify-content:center;border-bottom:1px solid #ffffff33;padding:24px 4px;gap:12px"><div style="font-weight:700;font-size:14px">'+horseNames[p.managed_horse]+' ・ 管理者</div><button type="button" data-play-video="'+p.id+'" style="display:grid;place-items:center;min-height:230px;width:100%;background:#233b31;color:white;border-radius:16px;font-size:18px">▶ 動画を再生</button><p style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px">'+postEscape(p.body)+'</p><button type="button" class="btn soft sm" data-act="horse" data-arg="'+p.managed_horse+'">馬のプロフィールを見る</button></article>').join('')+'</div>';
+ if(!Array.isArray(a.managerMedia)||a.managerMediaError)return h+'<p class="mute">'+(a.managerMediaError?'動画一覧を取得できませんでした。':'読み込み中…')+'</p><button type="button" id="umapi-media-refresh" class="btn soft sm">更新</button></div>';
+ if(!rows.length)return h+'<p class="mute">まだ管理者のリール投稿はありません。</p><button type="button" id="umapi-media-refresh" class="btn soft sm">更新</button></div>';
+ return '<style>#umapi-reel-feed{width:100%;height:100%;overflow-y:auto;overscroll-behavior-y:contain;scroll-snap-type:y mandatory;scrollbar-width:none;background:#111;color:#fff;touch-action:pan-y}#umapi-reel-feed::-webkit-scrollbar{display:none}#umapi-reel-feed .reel-slide{height:100%;min-height:0;position:relative;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;background:#111;isolation:isolate}#umapi-reel-feed video{display:block;width:100%;height:100%;object-fit:contain;background:#111;pointer-events:none}#umapi-reel-feed .reel-overlay{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;background:linear-gradient(180deg,#0008,transparent 22%,transparent 60%,#000b)}#umapi-reel-feed button{pointer-events:auto;color:#fff;background:#0008;border:1px solid #ffffff50;border-radius:999px;padding:9px 13px;font:inherit;cursor:pointer;min-height:40px}#umapi-reel-feed .reel-caption{padding:12px 16px 20px;max-width:100%;text-shadow:0 1px 4px #000}#umapi-reel-feed .reel-text{white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;margin:8px 0}#umapi-reel-feed [hidden]{display:none!important}</style><div id="umapi-reel-feed" aria-label="リール動画・上下にスワイプ" tabindex="0">'+rows.map((p,i)=>'<article class="reel-slide" data-reel-id="'+p.id+'"><video muted playsinline webkit-playsinline preload="none" aria-label="'+horseNames[p.managed_horse]+'の動画"></video><div class="reel-overlay"><header style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px"><b style="font-size:19px">リール</b><span style="font-size:12px">'+(i+1)+' / '+rows.length+'</span></header><div style="display:grid;place-items:center"><span data-reel-status role="status" style="background:#0009;border-radius:10px;padding:8px 12px">読み込み中…</span><button type="button" data-reel-retry hidden>再試行</button></div><div class="reel-caption"><div style="display:flex;gap:8px;justify-content:flex-end;margin-bottom:12px"><button type="button" data-reel-toggle aria-label="再生・一時停止">一時停止</button><button type="button" data-reel-sound aria-label="音声切替">音声オン</button></div><button type="button" data-act="horse" data-arg="'+p.managed_horse+'" style="font-weight:700">'+horseNames[p.managed_horse]+' ・ 管理者</button><p class="reel-text">'+postEscape(p.body)+'</p><small style="opacity:.85">上にスワイプで次の動画'+(i===rows.length-1?' ・ 最後の動画':'')+'</small></div></div></article>').join('')+'</div>';
 };
+let activeReels=null;
+function mountReels(app){
+ const root=app.querySelector('#umapi-reel-feed');
+ const previous=activeReels;const resume=previous&&root&&previous.account===window.umapiAccount?previous.snapshot():null;
+ previous?.dispose();activeReels=null;if(!root)return;
+ const account=window.umapiAccount,slides=Array.from(root.querySelectorAll('[data-reel-id]')),cache=new Map();
+ if(!slides.length)return;
+ let active=-1,disposed=false,muted=resume?.muted??true,userPaused=false,frame=0,tokenTask=null;
+ const alive=()=>!disposed&&root.isConnected&&window.umapiAccount===account;
+ const vid=i=>slides[i]?.querySelector('video');
+ const el=(i,k)=>slides[i]?.querySelector('[data-reel-'+k+']');
+ const setStatus=(i,message,retry=false)=>{const status=el(i,'status'),button=el(i,'retry');if(status){status.textContent=message;status.hidden=!message;}if(button)button.hidden=!retry;};
+ const paint=()=>{if(active<0)return;const v=vid(active);el(active,'toggle').textContent=userPaused||v.paused?'再生':'一時停止';el(active,'sound').textContent=muted?'音声オン':'音声オフ';};
+ function evict(i){const entry=cache.get(i);if(!entry)return;cache.delete(i);entry.abort.abort();if(entry.url){const v=vid(i);v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(entry.url);}}
+ function token(){if(!tokenTask)tokenTask=obtainAccountToken().finally(()=>{tokenTask=null;});return tokenTask;}
+ async function play(i){
+  if(!alive()||document.hidden||active!==i||userPaused)return;
+  const v=vid(i),entry=cache.get(i);if(!entry?.url)return;
+  v.muted=muted;v.playsInline=true;
+  try{await v.play();if(!alive()||active!==i||document.hidden||userPaused){v.pause();return;}setStatus(i,'');}
+  catch{if(alive()&&active===i&&!document.hidden&&!userPaused){userPaused=true;setStatus(i,'再生ボタンを押してください。');}}
+  paint();
+ }
+ function load(i){
+  if(!alive()||document.hidden||i<0||i>=slides.length)return;
+  const old=cache.get(i);if(old){if(old.url&&active===i){vid(i).src=vid(i).getAttribute('src')||old.url;void play(i);}return;}
+  const entry={abort:new AbortController(),url:''};cache.set(i,entry);
+  if(i===active)setStatus(i,'動画を読み込んでいます…');
+  (async()=>{try{
+   const jwt=await token();if(entry.abort.signal.aborted||!alive())return;
+   const reply=await fetch('/api/posts?video='+encodeURIComponent(slides[i].dataset.reelId),{headers:{Authorization:'Bearer '+jwt},cache:'no-store',signal:entry.abort.signal});
+   if(!reply.ok||!isPhoneVideoResponse(reply))throw Error('video');
+   const file=await reply.blob();if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;
+   if(!file.size||file.size>PHONE_VIDEO_MAX)throw Error('video');
+   entry.url=URL.createObjectURL(file);
+   if(active===i){vid(i).src=entry.url;void play(i);}
+  }catch{if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;cache.delete(i);if(active===i)setStatus(i,'動画を読み込めませんでした。',true);}})();
+ }
+ function select(i){
+  if(!alive()||document.hidden||i===active||i<0||i>=slides.length)return;
+  if(active>=0)vid(active).pause();active=i;userPaused=false;
+  for(const j of [...cache.keys()])if(j!==i&&j!==i+1)evict(j);
+  for(let j=0;j<slides.length;j++)if(j!==i)vid(j).pause();
+  setStatus(i,'動画を読み込んでいます…');load(i);paint();
+ }
+ function nearest(){const y=root.scrollTop;return slides.reduce((best,slide,i)=>Math.abs(slide.offsetTop-slides[0].offsetTop-y)<Math.abs(slides[best].offsetTop-slides[0].offsetTop-y)?i:best,0);}
+ function sync(){frame=0;if(alive()&&!document.hidden)select(nearest());}
+ function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
+ function move(i){if(i<0||i>=slides.length)return;root.scrollTo({top:slides[i].offsetTop-slides[0].offsetTop,behavior:'auto'});select(i);}
+ slides.forEach((slide,i)=>{
+  const v=vid(i);v.muted=muted;v.playsInline=true;
+  v.addEventListener('timeupdate',()=>{if(active!==i||document.hidden||!alive()||userPaused)return;if(i+1<slides.length&&Number.isFinite(v.duration)&&v.duration-v.currentTime<=6&&!navigator.connection?.saveData)load(i+1);});
+  v.addEventListener('ended',()=>{if(active!==i||!alive()||document.hidden||userPaused)return;if(i+1<slides.length)move(i+1);else{v.currentTime=0;void play(i);}});
+  v.addEventListener('play',()=>{if(active!==i||document.hidden||!alive())v.pause();else{setStatus(i,'');paint();}});
+  v.addEventListener('pause',()=>{if(active===i)paint();});
+  v.addEventListener('error',()=>{if(active===i&&alive()&&cache.get(i)?.url){evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
+  el(i,'toggle').onclick=()=>{if(active!==i)return;if(userPaused||v.paused){userPaused=false;if(!cache.has(i))load(i);else void play(i);}else{userPaused=true;v.pause();}paint();};
+  el(i,'sound').onclick=()=>{if(active!==i)return;muted=!muted;v.muted=muted;if(!userPaused)void play(i);paint();};
+  el(i,'retry').onclick=()=>{if(active!==i)return;evict(i);userPaused=false;load(i);};
+ });
+ root.addEventListener('scroll',schedule,{passive:true});
+ root.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp','PageDown','PageUp'].includes(e.key)&&e.target===root){e.preventDefault();move(active+(e.key==='ArrowDown'||e.key==='PageDown'?1:-1));}});
+ function visibility(){if(document.hidden){for(const i of [...cache.keys()])if(!cache.get(i)?.url)evict(i);if(active>=0)vid(active).pause();}else if(alive()){const i=nearest();if(i!==active)select(i);else if(active>=0&&!userPaused)load(active);}}
+ document.addEventListener('visibilitychange',visibility);
+ const index=resume?slides.findIndex(s=>s.dataset.reelId===resume.id):-1;
+ activeReels={account,snapshot:()=>({id:slides[active]?.dataset.reelId,muted}),dispose(){disposed=true;if(frame)cancelAnimationFrame(frame);root.removeEventListener('scroll',schedule);document.removeEventListener('visibilitychange',visibility);for(const j of [...cache.keys()])evict(j);for(let j=0;j<slides.length;j++)vid(j).pause();}};
+ requestAnimationFrame(()=>{if(alive()){root.style.height=app.clientHeight+'px';move(Math.max(index,0));}});
+}
 window.umapiOpenStory=async function(horse){
  const a=window.umapiAccount;if(!Object.hasOwn(horseNames,horse))return;
  if(a?.state!=='member'){location.href='/account';return;}
@@ -528,6 +596,7 @@ document.addEventListener('click',async e=>{
 
 let videoObserver;
 window.umapiObserveVideos=function(root){
+ mountReels(root);
  if(videoObserver)videoObserver.disconnect();
  if(!('IntersectionObserver' in window)){root.querySelectorAll('video.scene').forEach(v=>{v.controls=true;});return;}
  videoObserver=new IntersectionObserver(entries=>{for(const entry of entries){const v=entry.target;if(entry.isIntersecting&&entry.intersectionRatio>=0.55){v.play().catch(()=>{v.controls=true;});}else v.pause();}},{root,threshold:[0,0.55,1]});
