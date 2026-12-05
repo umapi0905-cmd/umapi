@@ -380,11 +380,18 @@ function openNotifications(){
  document.body.append(d);const q=id=>d.querySelector('#un-'+id);let busy=false,detail=false;
  const current=()=>d.isConnected&&d.open&&window.umapiAccount===a;
  const controls=()=>{q('refresh').disabled=busy;q('all').disabled=busy||!a.notices?.some(n=>!n.is_read);q('back').disabled=busy;for(const b of q('list').querySelectorAll('button'))b.disabled=busy;};
+ const visitActor=n=>{
+  if(!validMemberId(n.actor_id)){q('status').textContent='プロフィールを表示できません。通知を更新してください。';return;}
+  // Close the current modal before opening another; reading a notice must not block navigation.
+  d.close();d.remove();
+  openMemberProfile(n.actor_id,()=>openNotifications());
+  if(!n.is_read)void markNotifications(a,[n.event_key]).then(ok=>{if(!ok&&window.umapiAccount===a&&typeof toast==='function')toast('既読を保存できませんでした。通知一覧で再試行できます。');}).catch(()=>{});
+ };
  const showList=()=>{
   detail=false;q('title').textContent='通知';q('back').hidden=true;q('back').style.display='none';q('toolbar').style.display='flex';
   const rows=a.notices;
   if(!Array.isArray(rows)){q('list').innerHTML='<p class="mute">通知を読み込み中…</p>';controls();return;}
-  q('list').innerHTML=rows.length?rows.map(n=>'<button type="button" data-notice-key="'+n.event_key+'" style="width:100%;display:flex;gap:12px;text-align:left;align-items:flex-start;border:0;border-bottom:1px solid #e5e9e6;background:'+(n.is_read?'white':'#eff7f1')+';padding:14px 8px;color:#193c30;font:inherit;cursor:pointer"><span style="flex:0 0 38px;width:38px;height:38px;border-radius:50%;background:#f4f6f4;display:grid;place-items:center;color:'+noticeColors[n.kind]+'"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(n.kind==='follow'?'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6m-3-3h6"/>':reactionIcons[n.kind==='comment'?'comments':n.kind])+'</svg></span><span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>'+postEscape(n.author)+'</b>さんが'+(n.kind==='follow'?'あなたを':'あなたの投稿に')+noticeLabels[n.kind]+(n.kind==='comment'&&n.excerpt?'<span style="display:block;margin-top:5px;color:#63716a">'+postEscape(n.excerpt)+'</span>':'')+'<small style="display:block;color:#63716a;margin-top:6px">'+postEscape(noticeDate(n.created_at))+'</small></span>'+(!n.is_read?'<span aria-label="未読" style="width:8px;height:8px;flex:0 0 8px;background:#d84463;border-radius:50%;margin-top:8px"></span>':'')+'</button>').join(''):'<p style="text-align:center;color:#63716a;padding:40px 10px">まだ通知はありません。</p>';
+  q('list').innerHTML=rows.length?rows.map(n=>'<div style="border-bottom:1px solid #e5e9e6"><button type="button" data-notice-key="'+n.event_key+'" style="width:100%;display:flex;gap:12px;text-align:left;align-items:flex-start;border:0;border-bottom:1px solid #e5e9e6;background:'+(n.is_read?'white':'#eff7f1')+';padding:14px 8px;color:#193c30;font:inherit;cursor:pointer"><span style="flex:0 0 38px;width:38px;height:38px;border-radius:50%;background:#f4f6f4;display:grid;place-items:center;color:'+noticeColors[n.kind]+'"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(n.kind==='follow'?'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6m-3-3h6"/>':reactionIcons[n.kind==='comment'?'comments':n.kind])+'</svg></span><span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>'+postEscape(n.author)+'</b>さんが'+(n.kind==='follow'?'あなたを':'あなたの投稿に')+noticeLabels[n.kind]+(n.kind==='comment'&&n.excerpt?'<span style="display:block;margin-top:5px;color:#63716a">'+postEscape(n.excerpt)+'</span>':'')+'<small style="display:block;color:#63716a;margin-top:6px">'+postEscape(noticeDate(n.created_at))+'</small></span>'+(!n.is_read?'<span aria-label="未読" style="width:8px;height:8px;flex:0 0 8px;background:#d84463;border-radius:50%;margin-top:8px"></span>':'')+'</button>'+(n.kind!=='follow'&&validMemberId(n.actor_id)?'<button type="button" data-notice-actor="'+n.event_key+'" class="btn soft sm" style="margin:0 8px 8px 58px">プロフィールを見る</button>':'')+'</div>').join(''):'<p style="text-align:center;color:#63716a;padding:40px 10px">まだ通知はありません。</p>';
   q('status').textContent='未読 '+(a.noticeUnread||0)+'件 ・ 未読優先で最大50件を表示';controls();
  };
  async function reload(){
@@ -397,17 +404,12 @@ function openNotifications(){
  q('all').onclick=async()=>{if(busy)return;const keys=(a.notices||[]).filter(n=>!n.is_read).map(n=>n.event_key);if(!keys.length)return;busy=true;controls();const ok=await markNotifications(a,keys);if(!current())return;busy=false;showList();if(!ok)q('status').textContent='既読を保存できませんでした。再試行してください。';};
  q('list').onclick=async e=>{
   if(busy||!current())return;
+  const actor=e.target.closest('[data-notice-actor]');
+  if(actor){const n=a.notices?.find(x=>x.event_key===actor.dataset.noticeActor);if(n)visitActor(n);return;}
   const comment=e.target.closest('[data-notice-comments]');if(comment){const id=comment.dataset.noticeComments;d.close();await openFanComments(id);return;}
   const b=e.target.closest('[data-notice-key]');if(!b||detail)return;
   const n=a.notices?.find(x=>x.event_key===b.dataset.noticeKey);if(!n)return;
-  if(n.kind==='follow'){
-   busy=true;controls();q('status').textContent='プロフィールを読み込み中…';
-   const marked=n.is_read||await markNotifications(a,[n.event_key]);
-   if(!current())return;
-   busy=false;showList();
-   if(!marked){q('status').textContent='既読を保存できませんでした。再試行してください。';return;}
-   openMemberProfile(n.actor_id);return;
-  }
+  if(n.kind==='follow'){visitActor(n);return;}
   busy=true;controls();q('status').textContent='投稿を読み込み中…';
   try{
    const data=await accountRequest('/api/posts?notificationPost='+encodeURIComponent(n.post_id));
@@ -435,7 +437,7 @@ function memberName(id,name,mine=false){
  const label=postEscape(name||'うまぴユーザー');
  return validMemberId(id)?'<button type="button" data-member-profile="'+(mine?'me':id)+'" style="padding:4px 0;border:0;background:transparent;color:#286348;font:inherit;font-weight:700;text-align:left;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-underline-offset:3px">'+label+'</button>':'<b style="overflow-wrap:anywhere">'+label+'</b>';
 }
-function openMemberProfile(target){
+function openMemberProfile(target,returnToNotifications=null){
  const a=window.umapiAccount;
  if(a?.state==='guest'){location.href='/account';return;}
  if(a?.state!=='member'||!validMemberId(target)||document.getElementById('umapi-member-profile'))return;
@@ -445,7 +447,7 @@ function openMemberProfile(target){
  document.body.append(d);const q=id=>d.querySelector('#mp-'+id);
  let busy=false,member=null,view={target,list:''},stack=[];
  const current=()=>d.open&&d.isConnected&&window.umapiAccount===a;
- const controls=()=>{q('back').hidden=!stack.length;q('back').disabled=busy;q('retry').disabled=busy;for(const b of q('content').querySelectorAll('button'))b.disabled=busy;};
+ const controls=()=>{q('back').hidden=!stack.length&&!returnToNotifications;q('back').style.display=q('back').hidden?'none':'inline-flex';q('back').disabled=busy&&!!stack.length;q('retry').disabled=busy;for(const b of q('content').querySelectorAll('button'))b.disabled=busy;};
  function draw(data){
   const p=data.member;
   if(!p||!validMemberId(p.id)||typeof p.name!=='string'||typeof p.following!=='boolean'||typeof p.mine!=='boolean'||!Number.isInteger(p.followers)||!Number.isInteger(p.following_count))throw Error('profile');
@@ -472,7 +474,7 @@ function openMemberProfile(target){
  }
  q('close').onclick=()=>d.close();d.addEventListener('close',()=>d.remove());
  q('retry').onclick=()=>load();
- q('back').onclick=()=>{if(!busy&&stack.length){view=stack.pop();q('content').replaceChildren();void load();}};
+ q('back').onclick=()=>{if(stack.length){if(!busy){view=stack.pop();q('content').replaceChildren();void load();}}else if(returnToNotifications){d.close();d.remove();returnToNotifications();}};
  q('content').onclick=e=>{
   if(busy||!member||!current())return;
   const list=e.target.closest('[data-mp-list]'),person=e.target.closest('[data-mp-user]'),follow=e.target.closest('[data-mp-follow]');
