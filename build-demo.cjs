@@ -46,6 +46,7 @@ replaceOnce("      <button class=\"act ${liked?'liked':''}\" data-act=\"like\" d
 original=original.replaceAll('<img class="scene" src=','<img class="scene" loading="lazy" decoding="async" src=');
 original=original.replace('<video class="scene" autoplay muted loop playsinline','<video class="scene" preload="none" muted loop playsinline');
 replaceOnce("  app.scrollTop = S.scroll[key] || 0;", "  window.umapiObserveVideos?.(app);\n  app.scrollTop = S.scroll[key] || 0;");
+replaceOnce("    root.innerHTML=body; return;", "    root.innerHTML=body; root.querySelectorAll('video.scene').forEach(v=>{v.play().catch(()=>{v.controls=true;});}); return;");
 
 const end='</body>';
 if(original.split(end).length!==2)throw new Error('Body anchor not unique');
