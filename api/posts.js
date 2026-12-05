@@ -34,8 +34,14 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   stage='write';
   let createdId=null;
+  const compact=req.method==='GET'&&req.query?.compact==='1';
   if(req.method==='POST'){
    const b=req.body||{};
+   if(b.action==='photos'){
+    if(!Array.isArray(b.ids)||b.ids.length>8||b.ids.some(v=>typeof v!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v)))return res.status(400).json({error:'input'});
+    const photos=await sql`SELECT p.id::text AS id,p.photo FROM public.umapi_demo_posts p JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE p.id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(b.ids)}::jsonb)) AND p.user_id<>'system:daily' AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id}) AND p.photo<>''`;
+    return res.status(200).json({photos});
+   }
    if(typeof b.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.id))return res.status(400).json({error:'input'});
    if(b.action==='delete')await sql`DELETE FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id}`;
    else if(b.action==='report')await sql`INSERT INTO public.umapi_demo_post_reports(post_id,user_id) SELECT id,${id} FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id<>${id} ON CONFLICT DO NOTHING`;
@@ -76,7 +82,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    }else return res.status(400).json({error:'input'});
   }
   stage='read';
-  const posts=await sql`SELECT p.id::text AS id,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,p.photo,p.created_at,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
+  const postsQuery=sql`SELECT p.id::text AS id,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.created_at,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='repost') AS reposts,
   (SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments,
@@ -84,8 +90,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='repost') AS reposted,
   latest.author AS repost_author
   FROM public.umapi_demo_posts p LEFT JOIN LATERAL (SELECT r.created_at,COALESCE(ru.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_reactions r JOIN neon_auth."user" ru ON ru.id::text=r.user_id WHERE r.post_id=p.id AND r.kind='repost' ORDER BY r.created_at DESC,r.user_id LIMIT 1) latest ON true JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE p.user_id<>'system:daily' AND NOT EXISTS (SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id}) ORDER BY GREATEST(p.created_at,latest.created_at) DESC,p.id DESC LIMIT 8`;
+  const dailyQuery=sql`SELECT p.id::text AS id,(SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='like') AS liked,(SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments FROM public.umapi_demo_posts p WHERE p.user_id='system:daily'`;
+  const [posts,daily]=await Promise.all([postsQuery,dailyQuery]);
   if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
-  const daily=await sql`SELECT p.id::text AS id,(SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='like') AS liked,(SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments FROM public.umapi_demo_posts p WHERE p.user_id='system:daily'`;
   return res.status(200).json({posts,daily,createdId});
  }catch(e){console.error('posts failure',stage,e.code||'unknown');return res.status(503).json({error:'unavailable',stage,code:typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:undefined});}
 };
