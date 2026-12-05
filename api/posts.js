@@ -1,6 +1,7 @@
 const { neon } = require('@neondatabase/serverless');
 let schemaReady=null;
-const VIDEO_MAX=30000000;
+const VIDEO_MAX=100000000,VIDEO_BUDGET=600000000;
+const VIDEO_TYPES=['video/mp4','video/quicktime'];
 const MANAGED_HORSES=['solaris','dorado','meisa'];
 function assignedHorses(email){
  if(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||typeof email!=='string')return [];
@@ -8,7 +9,7 @@ function assignedHorses(email){
 }
 const videoEnabled=()=>Boolean(process.env.BLOB_READ_WRITE_TOKEN)&&process.env.VERCEL_GIT_COMMIT_REF==='demo';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
-function validVideo(meta,path){return meta?.pathname===path&&Number.isInteger(meta.size)&&meta.size>0&&meta.size<=VIDEO_MAX&&meta.contentType==='video/mp4'&&/^https:\/\/[a-z0-9-]+\.private\.blob\.vercel-storage\.com\//i.test(meta.url);}
+function validVideo(meta,path){return meta?.pathname===path&&Number.isInteger(meta.size)&&meta.size>0&&meta.size<=VIDEO_MAX&&VIDEO_TYPES.includes(meta.contentType)&&/^https:\/\/[a-z0-9-]+\.private\.blob\.vercel-storage\.com\//i.test(meta.url);}
 let cachedJwks=null,cachedJwksUrl='';
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
@@ -44,6 +45,8 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS post_kind text NOT NULL DEFAULT 'normal' CHECK(post_kind IN ('normal','story','reel','reel_feed'))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_video_slots (post_id uuid PRIMARY KEY,user_id text NOT NULL,slot int UNIQUE NOT NULL CHECK(slot BETWEEN 1 AND 20),owner_slot int NOT NULL CHECK(owner_slot BETWEEN 1 AND 3),pathname text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','published','discarded')),UNIQUE(user_id,owner_slot))`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS managed_horse text`,
+  sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS reserved_bytes integer NOT NULL DEFAULT 30000000 CHECK(reserved_bytes BETWEEN 1 AND 100000000)`,
+  sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS media_type text NOT NULL DEFAULT 'video/mp4' CHECK(media_type IN ('video/mp4','video/quicktime'))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reactions (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,kind text NOT NULL CHECK(kind IN ('like','repost')),created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(post_id,user_id,kind))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_comments (id uuid PRIMARY KEY,post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,body text NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500),created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_notification_reads (recipient_id text NOT NULL, event_key text NOT NULL, read_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(recipient_id,event_key))`,
@@ -83,31 +86,33 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const {get}=await import('@vercel/blob');
    const media=await get(row.video_path,{access:'private',useCache:false});
    if(media?.statusCode!==200||!validVideo(media.blob,row.video_path)){if(media?.stream)await media.stream.cancel();return res.status(404).json({error:'video'});}
-   res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','video/mp4');res.setHeader('X-Content-Type-Options','nosniff');
+   res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',media.blob.contentType);res.setHeader('X-Content-Type-Options','nosniff');
    const {Readable}=require('node:stream');const {pipeline}=require('node:stream/promises');
    await pipeline(Readable.fromWeb(media.stream),res);return;
   }
   if(req.method==='POST'&&req.body?.action==='reserveVideo'){
    if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
    const b=req.body;if(!managerHorses.includes(b.managedHorse))return res.status(403).json({error:'manager_required'});
-   if(!uuid(b.id)||!Number.isInteger(b.size)||b.size<1||b.size>VIDEO_MAX)return res.status(400).json({error:'input'});
+   const type=b.contentType??'video/mp4';
+   if(!uuid(b.id)||!Number.isInteger(b.size)||b.size<1||b.size>VIDEO_MAX||!VIDEO_TYPES.includes(type))return res.status(400).json({error:'input'});
    const {head,del,BlobNotFoundError}=await import('@vercel/blob');
    // Slots remain reserved until a token cannot be used again. Cleanup is idempotent.
-   const stale=await sql`UPDATE public.umapi_demo_video_slots SET state='discarded' WHERE post_id IN(SELECT post_id FROM public.umapi_demo_video_slots WHERE (state='discarded' AND expires_at<now()-interval '1 hour') OR (state='reserved' AND expires_at<now()-interval '1 day') LIMIT 3) AND state IN ('discarded','reserved') RETURNING post_id,pathname`;
+   const stale=await sql`UPDATE public.umapi_demo_video_slots SET state='discarded' WHERE post_id IN(SELECT post_id FROM public.umapi_demo_video_slots WHERE (state='discarded' AND expires_at<now()-interval '1 hour') OR (state='reserved' AND expires_at<now()-interval '5 minutes') LIMIT 3) AND state IN ('discarded','reserved') RETURNING post_id,pathname`;
    for(const row of stale){try{await del(row.pathname);await sql`DELETE FROM public.umapi_demo_video_slots WHERE post_id=${row.post_id} AND pathname=${row.pathname} AND state='discarded'`;}catch{console.warn('video cleanup pending');}}
-   const pathname='demo/videos/'+b.id+'-'+require('node:crypto').randomUUID()+'.mp4';
-   let [slot]=await sql`SELECT post_id,pathname,expires_at,state,managed_horse FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id}`;
+   const pathname='demo/videos/'+b.id+'-'+require('node:crypto').randomUUID()+(type==='video/quicktime'?'.mov':'.mp4');
+   let [slot]=await sql`SELECT post_id,pathname,expires_at,state,managed_horse,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id}`;
    if(!slot){
-    [slot]=await sql`INSERT INTO public.umapi_demo_video_slots(post_id,user_id,slot,owner_slot,pathname,expires_at,managed_horse) SELECT ${b.id},${id},s,o,${pathname},now()+interval '15 minutes',${b.managedHorse} FROM generate_series(1,20) s CROSS JOIN generate_series(1,3) o WHERE NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots v WHERE v.slot=s OR (v.user_id=${id} AND v.owner_slot=o)) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts p WHERE p.id=${b.id}) ORDER BY s,o LIMIT 1 ON CONFLICT DO NOTHING RETURNING post_id,pathname,expires_at,state,managed_horse`;
+    try{const [allocated]=await sql.transaction([sql`INSERT INTO public.umapi_demo_video_slots(post_id,user_id,slot,owner_slot,pathname,expires_at,managed_horse,reserved_bytes,media_type) SELECT ${b.id},${id},s,o,${pathname},now()+interval '15 minutes',${b.managedHorse},${b.size},${type} FROM generate_series(1,20) s CROSS JOIN generate_series(1,3) o WHERE NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots v WHERE v.slot=s OR (v.user_id=${id} AND v.owner_slot=o)) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts p WHERE p.id=${b.id}) AND (SELECT COALESCE(sum(reserved_bytes),0) FROM public.umapi_demo_video_slots)+${b.size}<=${VIDEO_BUDGET} ORDER BY s,o LIMIT 1 ON CONFLICT DO NOTHING RETURNING post_id,pathname,expires_at,state,managed_horse,reserved_bytes,media_type`],{isolationLevel:'Serializable'});[slot]=allocated;}catch(e){if(e.code==='40001')return res.status(409).json({error:'video_retry'});throw e;}
    }
+   if(slot&&(slot.media_type!==type||b.size>slot.reserved_bytes))return res.status(409).json({error:'video_reservation'});
    if(slot&&slot.managed_horse!==b.managedHorse)return res.status(403).json({error:'manager_required'});
    if(slot?.state==='published'){const posted=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND video_path=${slot.pathname}`;if(posted.length)return res.status(200).json({uploaded:true});}
    if(!slot||slot.state!=='reserved')return res.status(429).json({error:'video_limit'});
    let existing;try{existing=await head(slot.pathname);}catch(err){if(!(err instanceof BlobNotFoundError))throw err;}
-   if(existing){if(!validVideo(existing,slot.pathname))return res.status(409).json({error:'video_invalid'});return res.status(200).json({uploaded:true});}
+   if(existing){if(!validVideo(existing,slot.pathname)||existing.contentType!==slot.media_type||existing.size>slot.reserved_bytes)return res.status(409).json({error:'video_invalid'});return res.status(200).json({uploaded:true});}
    const validUntil=Date.parse(slot.expires_at);if(!Number.isFinite(validUntil)||validUntil<=Date.now())return res.status(409).json({error:'video_expired'});
    const {generateClientTokenFromReadWriteToken}=await import('@vercel/blob/client');
-   const token=await generateClientTokenFromReadWriteToken({pathname:slot.pathname,maximumSizeInBytes:VIDEO_MAX,allowedContentTypes:['video/mp4'],addRandomSuffix:false,allowOverwrite:false,validUntil});
+   const token=await generateClientTokenFromReadWriteToken({pathname:slot.pathname,maximumSizeInBytes:slot.reserved_bytes,allowedContentTypes:[slot.media_type],addRandomSuffix:false,allowOverwrite:false,validUntil});
    return res.status(200).json({pathname:slot.pathname,token});
   }
   // Member profiles expose only nickname and verified-member connections, never email.
@@ -252,10 +257,10 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      const old=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND video_path<>'' AND post_kind=${kind}`;
      if(old.length)inserted=old;
      else{
-      const [slot]=await sql`SELECT pathname FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved'`;
+      const [slot]=await sql`SELECT pathname,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved'`;
       if(!slot)return res.status(409).json({error:'video_reservation'});
       const {head}=await import('@vercel/blob');const meta=await head(slot.pathname);
-      if(!validVideo(meta,slot.pathname))return res.status(400).json({error:'video_invalid'});
+      if(!validVideo(meta,slot.pathname)||meta.contentType!==slot.media_type||meta.size>slot.reserved_bytes)return res.status(400).json({error:'video_invalid'});
       inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,managed_horse,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${managedHorse},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
      }
     }else inserted=await sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,extra_photos,managed_horse,post_kind,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},${photo},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(extras)}::jsonb)),${managedHorse},${kind},CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END WHERE (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots WHERE post_id=${b.id}) ON CONFLICT DO NOTHING RETURNING id`;
