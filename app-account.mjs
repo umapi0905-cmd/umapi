@@ -51,7 +51,7 @@ async function syncAccount(){
       startupToken.finally(()=>{if(tokenPending===startupToken)tokenPending=null;}).catch(()=>{});
       const show=()=>{if(window.umapiAccount===a&&typeof render==='function')render();};
       const feed=getPosts(undefined,true,startupToken).then(posts=>{
-        if(window.umapiAccount!==a)return;
+        if(window.umapiAccount!==a||Array.isArray(a.posts))return;
         a.posts=posts;show();
         return loadFeedPhotos(a,posts,startupToken);
       }).catch(()=>{if(window.umapiAccount===a){a.postsError=true;show();}});
@@ -60,6 +60,7 @@ async function syncAccount(){
         profileRequest().then(data=>{a.profile=data;}).catch(()=>{a.profileError=true;})
       ]).then(show);
       await Promise.allSettled([feed,details]);
+      return;
     }
   }catch{window.umapiAccount={state:'error'};}
   if(typeof render==='function')render();
@@ -115,7 +116,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-edit-profile
 let postBusy=false;
 const pendingLikes=new Set();
 const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
-async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(window.umapiAccount===a)a.daily=Array.isArray(data.daily)?data.daily:[];return data.posts;}
+async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(window.umapiAccount===a&&(!compact||!Array.isArray(a.posts)))a.daily=Array.isArray(data.daily)?data.daily:[];return data.posts;}
 const photoStyle='display:block;width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:10px';
 async function loadFeedPhotos(a,posts,startupToken){
  const ids=posts.filter(p=>p.has_photo&&!p.photo).map(p=>p.id);
@@ -194,7 +195,7 @@ window.umapiFanFeed=function(){
  let h='<section class="sec" style="padding-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">みんなの投稿</h3><button type="button" class="btn primary sm" id="umapi-compose-fan">＋ 投稿する</button></div>';
  if(a.state==='loading')return h+'<p class="mute">読み込み中…</p></section>';
  if(a.state!=='member')return h+'<p class="mute">ログインするとファンの投稿を閲覧できます。</p></section>';
- h+='<button type="button" class="btn soft sm" id="umapi-refresh-posts">更新</button>';
+ h+='<button type="button" class="btn soft sm" id="umapi-refresh-posts" '+(!Array.isArray(a.posts)&&!a.postsError?'disabled':'')+'>更新</button>';
  if(!Array.isArray(a.posts))return h+(a.postsError?'<p class="mute" role="status">投稿を取得できませんでした。更新してください。</p>':'<p class="mute" role="status">最新の投稿を読み込み中…</p>')+'</section>';
  if(!a.posts.length)h+='<p class="mute" style="margin-top:10px">まだ投稿がありません。馬の話や日常を自由に投稿しよう！</p>';
  for(const p of a.posts){
