@@ -118,8 +118,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-edit-profile
 let postBusy=false;
 const pendingLikes=new Set();
 const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
-async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;}return data.posts;}
+async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];}return data.posts;}
 const photoStyle='display:block;width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:10px';
+function managedPostLabel(p){return Object.hasOwn(horseNames,p.managed_horse)?'<span style="display:inline-block;margin-left:6px;padding:3px 7px;border-radius:8px;background:#e2eee5;color:#245f43;font-size:11px;font-weight:700">'+horseNames[p.managed_horse]+' 管理者</span>':'';}
 function videoButton(p){return p.has_video&&/^[0-9a-f-]{36}$/i.test(p.id)?'<button type="button" data-play-video="'+p.id+'" style="width:100%;min-height:96px;margin-top:10px;border-radius:12px;background:#193c30;color:#fff;font:inherit">▶ 動画を再生する</button>':'';}
 async function openPostVideo(postId){
  const a=window.umapiAccount;if(a?.state!=='member'||document.getElementById('umapi-video-player'))return;
@@ -242,7 +243,7 @@ window.umapiFanFeed=function(horse=''){
   if(!/^[0-9a-f-]{36}$/i.test(p.id))continue;
   const photo=postPhoto(p.photo);
   const when=new Date(p.created_at);
-  h+='<article style="padding:14px 0;border-bottom:1px solid var(--line)">'+(p.repost_author?'<p style="color:#63716a;font-size:12px;margin:0 0 8px">↻ '+memberName(p.repost_author_id,p.repost_author)+' が再投稿</p>':'')+'<div class="row" style="justify-content:space-between"><div class="grow">'+memberName(p.author_id,p.author,p.mine)+'<p class="mute" style="font-size:12px">'+(p.horse_ids||[p.horse_id]).filter(id=>Object.hasOwn(horseNames,id)).map(id=>'<button type="button" data-act="horse" data-arg="'+id+'" style="color:#286348;background:#eaf3ed;border:0;border-radius:12px;padding:4px 8px;margin-right:4px;font:inherit">#'+horseNames[id]+'</button>').join('')+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+(p.edited_at?' ・ 編集済み':'')+'</p></div>'+'<button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo&&Number(p.photo_count||1)<=postPhotos(p).length?photoGallery(p):p.has_photo?'<div data-feed-photo="'+p.id+'" role="status" style="min-height:90px;background:#f3f5f3;border-radius:12px;margin-top:10px;display:grid;place-items:center;font-size:12px;color:#63716a">'+(p.photoError?'写真を取得できませんでした。更新してください。':'写真を読み込み中…')+'</div>':'')+videoButton(p)+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
+  h+='<article style="padding:14px 0;border-bottom:1px solid var(--line)">'+(p.repost_author?'<p style="color:#63716a;font-size:12px;margin:0 0 8px">↻ '+memberName(p.repost_author_id,p.repost_author)+' が再投稿</p>':'')+'<div class="row" style="justify-content:space-between"><div class="grow">'+memberName(p.author_id,p.author,p.mine)+managedPostLabel(p)+'<p class="mute" style="font-size:12px">'+(p.horse_ids||[p.horse_id]).filter(id=>Object.hasOwn(horseNames,id)).map(id=>'<button type="button" data-act="horse" data-arg="'+id+'" style="color:#286348;background:#eaf3ed;border:0;border-radius:12px;padding:4px 8px;margin-right:4px;font:inherit">#'+horseNames[id]+'</button>').join('')+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+(p.edited_at?' ・ 編集済み':'')+'</p></div>'+'<button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo&&Number(p.photo_count||1)<=postPhotos(p).length?photoGallery(p):p.has_photo?'<div data-feed-photo="'+p.id+'" role="status" style="min-height:90px;background:#f3f5f3;border-radius:12px;margin-top:10px;display:grid;place-items:center;font-size:12px;color:#63716a">'+(p.photoError?'写真を取得できませんでした。更新してください。':'写真を読み込み中…')+'</div>':'')+videoButton(p)+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
  }
  return h+'</section>';
 };
@@ -254,10 +255,12 @@ async function refreshPosts(body){
  catch(e){a.postError=e.message;if(typeof toast==='function')toast('投稿を処理できませんでした。通信状況を確認してください。');return false;}
  finally{postBusy=false;if(typeof render==='function')render();}
 }
-function openFanComposer(horse=''){
+function openFanComposer(horse='',managed=false){
  const a=window.umapiAccount;
  if(a.state==='guest'){location.href='/account';return;}
  if(a.state!=='member'||document.getElementById('umapi-fan-compose'))return;
+ if(managed&&!a.managerHorses?.includes(horse))return;
+ const canVideo=managed&&a.videoEnabled===true;
  const d=document.createElement('dialog');d.id='umapi-fan-compose';
  d.style.cssText='width:min(560px,calc(100% - 24px));max-height:90dvh;position:fixed;inset:0;margin:auto;overflow:auto;border:1px solid #e4e8e5;border-radius:20px;padding:0;background:#fff;color:#202522;font:inherit;box-sizing:border-box';
  d.innerHTML=`<style>
@@ -278,18 +281,18 @@ function openFanComposer(horse=''){
  #umapi-fan-compose::backdrop{background:#0006}
  @media(max-width:480px){#umapi-fan-compose{width:calc(100% - 16px)!important;max-height:92dvh!important}#umapi-fan-compose form{padding:14px;gap:12px}}
  </style><form>
- <header class="fp-head"><button type="button" id="fp-cancel" aria-label="閉じる" class="fp-icon" style="justify-self:start;font-size:25px">×</button><h2 style="margin:0;font-size:17px;white-space:nowrap">新しい投稿</h2><button type="submit" id="fp-send" class="fp-send">投稿する</button></header>
+ <header class="fp-head"><button type="button" id="fp-cancel" aria-label="閉じる" class="fp-icon" style="justify-self:start;font-size:25px">×</button><h2 style="margin:0;font-size:17px;white-space:nowrap">${managed?horseNames[horse]+'の管理者投稿':'新しい投稿'}</h2><button type="submit" id="fp-send" class="fp-send">投稿する</button></header>
  <div style="display:flex;gap:12px;align-items:flex-start"><div style="width:42px;height:42px;border-radius:50%;background:#eef1ef;display:grid;place-items:center;flex-shrink:0;overflow:hidden"><img id="fp-avatar" alt="" hidden style="width:100%;height:100%;object-fit:cover"><svg id="fp-avatar-placeholder" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></svg></div><div style="flex:1;min-width:0"><b id="fp-name" style="overflow-wrap:anywhere"></b><textarea id="fp-body" aria-label="投稿本文" maxlength="500" placeholder="馬の話や今日のできごと…"></textarea></div></div>
  <div id="fp-photo-area" hidden><div id="fp-preview" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"></div><p id="fp-photo-count" class="mute" style="font-size:12px;margin-top:8px"></p></div>
- <div id="fp-video-area" hidden style="position:relative"><video id="fp-video-preview" controls playsinline preload="metadata" style="display:block;width:100%;max-height:260px;background:#151515;border-radius:10px"></video><button type="button" id="fp-remove-video" aria-label="動画を外す" class="fp-icon" style="position:absolute;right:4px;top:4px;background:white">×</button><p class="mute" id="fp-video-info" style="font-size:12px"></p></div><div style="display:flex;align-items:center;gap:4px"><input type="file" id="fp-file" accept="image/jpeg,image/png,image/webp" multiple hidden><button type="button" id="fp-pick" class="fp-icon" aria-label="写真を追加（最大4枚）"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 4 4 3-3 6 6"/></svg></button><input type="file" id="fp-video-file" accept="video/mp4,.mp4" hidden><button type="button" id="fp-pick-video" class="fp-icon" aria-label="動画を追加" title="MP4・30MB・60秒以内"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></button><button type="button" id="fp-hash" class="fp-icon" aria-label="ハッシュタグを入力" style="font-size:25px">#</button><span id="fp-count" style="margin-left:auto;font-size:12px;color:#69736c">0 / 500</span></div>
- <section style="border-top:1px solid #e5e7e6;padding-top:16px"><div style="display:flex;gap:10px;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#57615b" stroke-width="1.8" stroke-linejoin="round"><path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="8" cy="8" r="1.5"/></svg><div><b>馬をタグ付けする</b><div style="font-size:12px;color:#69736c;margin-top:4px">任意・複数選択可能</div></div></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><label class="fp-chip"><input type="checkbox" name="horse" value="solaris"><span>＋ ソラリス</span></label><label class="fp-chip"><input type="checkbox" name="horse" value="dorado"><span>＋ ドラド</span></label><label class="fp-chip"><input type="checkbox" name="horse" value="meisa"><span>＋ メイサ</span></label></div></section>
+ <div id="fp-video-area" hidden style="position:relative"><video id="fp-video-preview" controls playsinline preload="metadata" style="display:block;width:100%;max-height:260px;background:#151515;border-radius:10px"></video><button type="button" id="fp-remove-video" aria-label="動画を外す" class="fp-icon" style="position:absolute;right:4px;top:4px;background:white">×</button><p class="mute" id="fp-video-info" style="font-size:12px"></p></div><div style="display:flex;align-items:center;gap:4px"><input type="file" id="fp-file" accept="image/jpeg,image/png,image/webp" multiple hidden><button type="button" id="fp-pick" class="fp-icon" aria-label="写真を追加（最大4枚）"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 4 4 3-3 6 6"/></svg></button><input type="file" id="fp-video-file" accept="video/mp4,.mp4" hidden><button type="button" id="fp-pick-video" ${managed?'':'hidden'} class="fp-icon" aria-label="動画を追加" title="MP4・30MB・60秒以内"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></button><button type="button" id="fp-hash" class="fp-icon" aria-label="ハッシュタグを入力" style="font-size:25px">#</button><span id="fp-count" style="margin-left:auto;font-size:12px;color:#69736c">0 / 500</span></div>
+ <section ${managed?'hidden':''} style="border-top:1px solid #e5e7e6;padding-top:16px"><div style="display:flex;gap:10px;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#57615b" stroke-width="1.8" stroke-linejoin="round"><path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="8" cy="8" r="1.5"/></svg><div><b>馬をタグ付けする</b><div style="font-size:12px;color:#69736c;margin-top:4px">任意・複数選択可能</div></div></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><label class="fp-chip"><input type="checkbox" name="horse" value="solaris"><span>＋ ソラリス</span></label><label class="fp-chip"><input type="checkbox" name="horse" value="dorado"><span>＋ ドラド</span></label><label class="fp-chip"><input type="checkbox" name="horse" value="meisa"><span>＋ メイサ</span></label></div></section>
  <p style="font-size:11px;color:#69736c;margin:0;line-height:1.5">ログイン済みの利用者に公開されます。許可のある写真のみ投稿し、個人情報は載せないでください。</p><p id="fp-status" role="status" style="font-size:13px;margin:0;color:#a43b32" hidden></p></form>`;
  document.body.append(d);const form=d.querySelector('form'),q=id=>d.querySelector('#fp-'+id);
  let photos=[],busy=false,processing=false,postId=crypto.randomUUID(),videoFile=null,videoUrl='',videoDuration=0,uploadAttempted=false;
  const hasPhoto=()=>photos.length>0;
- q('name').textContent=a.user.name||'うまぴユーザー';
+ q('name').textContent=managed?horseNames[horse]+'の管理者':(a.user.name||'うまぴユーザー');
  const avatar=safePhoto(a.profile?.photo);if(avatar){q('avatar').src=avatar;q('avatar').hidden=false;q('avatar-placeholder').style.display='none';}
- const controls=()=>{for(const el of form.elements)el.disabled=busy||processing;q('send').disabled=busy||processing||(!q('body').value.trim()&&!hasPhoto()&&!videoFile);q('count').textContent=q('body').value.length+' / 500';q('pick').disabled=busy||processing||photos.length>=4||!!videoFile;q('pick-video').disabled=busy||processing||hasPhoto()||!!videoFile||!a.videoEnabled;q('remove-video').disabled=busy||processing;q('pick-video').title=a.videoEnabled?'MP4・30MB・60秒以内':'動画ストレージの接続準備中';};
+ const controls=()=>{for(const el of form.elements)el.disabled=busy||processing;q('send').disabled=busy||processing||(!q('body').value.trim()&&!hasPhoto()&&!videoFile);q('count').textContent=q('body').value.length+' / 500';q('pick').disabled=busy||processing||photos.length>=4||!!videoFile;q('pick-video').disabled=busy||processing||hasPhoto()||!!videoFile||!canVideo;q('remove-video').disabled=busy||processing;q('pick-video').title=a.videoEnabled?'MP4・30MB・60秒以内':'動画ストレージの接続準備中';};
  const preview=()=>{q('photo-area').hidden=!photos.length;q('photo-count').textContent=photos.length+' / 4枚';q('preview').innerHTML=photos.map((src,i)=>'<div style="position:relative;min-width:0"><img alt="写真 '+(i+1)+'" src="'+src+'" style="width:100%;height:140px;object-fit:contain;background:#f3f5f3;border-radius:10px"><button type="button" data-remove-photo="'+i+'" aria-label="写真 '+(i+1)+'を外す" class="fp-icon" style="position:absolute;right:4px;top:4px;background:white">×</button></div>').join('');controls();};
  q('preview').onclick=e=>{const b=e.target.closest('[data-remove-photo]');if(!b||busy||processing)return;photos.splice(Number(b.dataset.removePhoto),1);preview();};
  q('body').addEventListener('input',controls);
@@ -298,7 +301,7 @@ function openFanComposer(horse=''){
  q('pick-video').onclick=()=>q('video-file').click();
  q('remove-video').onclick=clearVideo;
  q('video-file').onchange=async()=>{
-  const file=q('video-file').files?.[0];q('video-file').value='';if(!file||hasPhoto()||!a.videoEnabled)return;
+  const file=q('video-file').files?.[0];q('video-file').value='';if(!file||hasPhoto()||!canVideo)return;
   if((file.type!=='video/mp4'&&!(file.type===''&&/\.mp4$/i.test(file.name)))||file.size<1||file.size>30000000){q('status').textContent='30MB以下のMP4動画を選択してください。';return;}
   processing=true;controls();q('status').textContent='動画を確認しています…';
   const url=URL.createObjectURL(file),v=q('video-preview');
@@ -333,14 +336,14 @@ function openFanComposer(horse=''){
   busy=true;controls();q('status').textContent='投稿しています…';
   try{
    if(videoFile){
-    uploadAttempted=true;const ticket=await accountRequest('/api/posts',{action:'reserveVideo',id:postId,size:videoFile.size});
+    uploadAttempted=true;const ticket=await accountRequest('/api/posts',{action:'reserveVideo',id:postId,size:videoFile.size,managedHorse:horse});
     if(!ticket.uploaded){
      if(typeof ticket.pathname!=='string'||typeof ticket.token!=='string')throw Error('ticket');
      await putVideo(ticket.pathname,videoFile,{access:'private',token:ticket.token,contentType:'video/mp4',onUploadProgress:p=>{q('status').textContent='動画を送信中… '+Math.round(p.percentage)+'%';}});
     }
     q('status').textContent='動画投稿を保存しています…';
    }
-   const ok=await refreshPosts({action:'create',id:postId,horseIds:Array.from(form.querySelectorAll('input[name=horse]:checked'),el=>el.value),body,photos,...(videoFile?{video:true}:{})});
+   const ok=await refreshPosts({action:'create',id:postId,horseIds:managed?[horse]:Array.from(form.querySelectorAll('input[name=horse]:checked'),el=>el.value),body,photos,...(managed?{managedHorse:horse}:{}),...(videoFile?{video:true}:{})});
    if(ok){d.close();if(typeof toast==='function')toast('投稿しました');}
    else q('status').textContent='保存結果を確認できませんでした。もう一度お試しください。'+(a.postError?'（'+a.postError+'）':'');
   }catch(err){q('status').textContent=String(err.message).startsWith('F429')?'動画の保存上限に達しました。不要な動画を削除するか、時間をおいてください。':'動画を送信できませんでした。通信状況を確認し、もう一度お試しください。';}
@@ -380,6 +383,38 @@ async function openFanComments(postId){
  q('list').onclick=async e=>{const b=e.target.closest('[data-comment]');if(!b||busy)return;if(confirm(b.dataset.kind==='deleteComment'?'コメントを削除しますか？':'コメントを通報して非表示にしますか？'))await load(b.dataset.kind,{commentId:b.dataset.comment});};
  d.showModal();await load();
 }
+window.umapiManagerEntry=function(){
+ const a=window.umapiAccount;if(a?.state!=='member'||!a.managerHorses?.length)return '';
+ return '<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button></div>';
+};
+async function openManagerPanel(){
+ const a=window.umapiAccount;if(a?.state!=='member'||!a.managerHorses?.length||document.getElementById('umapi-manager-panel'))return;
+ const d=document.createElement('dialog');d.id='umapi-manager-panel';
+ d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 24px));max-height:85dvh;overflow:auto;border:0;border-radius:18px;padding:16px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
+ d.innerHTML='<header style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px"><h2 style="font-size:19px">馬の管理画面</h2><button type="button" class="btn soft" id="mg-close" aria-label="閉じる">×</button></header><p class="mute" style="font-size:12px;margin-bottom:10px">担当馬の写真・動画・日常を投稿できます。</p><div id="mg-horses"></div><h3 style="font-size:15px;margin-top:18px">あなたの管理者投稿</h3><p id="mg-status" role="status" style="font-size:12px;margin:8px 0">読み込み中…</p><div id="mg-posts"></div><button type="button" id="mg-refresh" class="btn soft" style="width:100%;margin-top:10px">更新</button>';
+ const q=id=>d.querySelector('#mg-'+id);let busy=false;
+ const current=()=>d.open&&d.isConnected&&window.umapiAccount===a;
+ const close=()=>{d.close();d.remove();};
+ q('close').onclick=close;d.addEventListener('close',()=>d.remove());
+ async function load(){
+  if(busy||!current())return;busy=true;q('refresh').disabled=true;
+  try{
+   const data=await accountRequest('/api/posts?managerPosts=1');
+   if(!current())return;
+   if(!Array.isArray(data.posts)||!Array.isArray(data.managerHorses))throw Error('manager');
+   a.managerHorses=data.managerHorses.filter(h=>Object.hasOwn(horseNames,h));a.videoEnabled=data.videoEnabled===true;
+   q('horses').innerHTML=a.managerHorses.map(h=>'<div style="border:1px solid #dfe8e1;border-radius:12px;padding:12px;margin-bottom:8px"><b>'+horseNames[h]+'</b><button type="button" class="btn primary" data-manager-compose="'+h+'" style="width:100%;margin-top:8px">＋ 管理者として投稿</button></div>').join('');
+   q('posts').innerHTML=data.posts.filter(p=>/^[0-9a-f-]{36}$/i.test(p.id)&&a.managerHorses.includes(p.managed_horse)).map(p=>'<div style="border-bottom:1px solid #e5e9e6;padding:12px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+horseNames[p.managed_horse]+'</b><button type="button" class="btn soft sm" data-manager-delete="'+p.id+'">削除</button></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px">'+postEscape(p.body||'')+'</p><small class="mute">'+(p.has_video?'動画 ・ ':p.has_photo?'写真 ・ ':'')+postEscape(noticeDate(p.created_at))+'</small>'+videoButton(p)+'</div>').join('');
+   q('status').textContent=data.posts.length?'最新'+data.posts.length+'件':'まだ管理者投稿はありません。';
+  }catch{if(current()){q('status').textContent='管理情報を取得できませんでした。権限または通信状況をご確認ください。';q('horses').replaceChildren();q('posts').replaceChildren();}}
+  finally{busy=false;if(current())q('refresh').disabled=false;}
+ }
+ q('refresh').onclick=load;
+ q('horses').onclick=e=>{const b=e.target.closest('[data-manager-compose]');if(!b||busy||!a.managerHorses.includes(b.dataset.managerCompose))return;close();openFanComposer(b.dataset.managerCompose,true);};
+ q('posts').onclick=async e=>{const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
+ document.body.append(d);d.showModal();void load();
+}
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();});
 document.addEventListener('click',async e=>{
  const compose=e.target.closest?.('#umapi-compose-fan'),refresh=e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]');
  if(compose)openFanComposer(compose.dataset.horse||'');
@@ -482,7 +517,7 @@ function openNotifications(){
    if(!current())return;
    detail=true;q('title').textContent='投稿';q('back').hidden=false;q('back').style.display='inline-flex';q('toolbar').style.display='none';
    const photo=postPhoto(p.photo);
-   q('list').innerHTML='<article style="padding:16px 0">'+memberName('me',p.author,true)+'<p class="mute" style="font-size:12px">'+postEscape(noticeDate(p.created_at))+(p.edited_at?' ・ 編集済み':'')+'</p>'+(photo?photoGallery(p):'')+videoButton(p)+'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+postEscape(p.body)+'</p><button type="button" class="btn soft" data-notice-comments="'+p.id+'">コメントを見る</button></article>';
+   q('list').innerHTML='<article style="padding:16px 0">'+memberName('me',p.author,true)+managedPostLabel(p)+'<p class="mute" style="font-size:12px">'+postEscape(noticeDate(p.created_at))+(p.edited_at?' ・ 編集済み':'')+'</p>'+(photo?photoGallery(p):'')+videoButton(p)+'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+postEscape(p.body)+'</p><button type="button" class="btn soft" data-notice-comments="'+p.id+'">コメントを見る</button></article>';
    q('status').textContent=marked?'': '既読を保存できませんでした。通知一覧から再試行してください。';
   }catch(err){if(current()){q('status').textContent=String(err.message).startsWith('F404')?'投稿は削除されたか、表示できません。更新してください。':'投稿を取得できませんでした。再試行してください。';}}
   finally{busy=false;if(current())controls();}
