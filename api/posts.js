@@ -29,12 +29,38 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reactions (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,kind text NOT NULL CHECK(kind IN ('like','repost')),created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(post_id,user_id,kind))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_comments (id uuid PRIMARY KEY,post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,body text NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500),created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_notification_reads (recipient_id text NOT NULL, event_key text NOT NULL, read_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(recipient_id,event_key))`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_user_follows (follower_id text NOT NULL,followed_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(follower_id,followed_id),CHECK(follower_id<>followed_id))`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_user_follows_target_idx ON public.umapi_demo_user_follows(followed_id,created_at)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_posts_owner_idx ON public.umapi_demo_posts(user_id)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_comments_post_idx ON public.umapi_demo_post_comments(post_id,created_at)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_comment_reports (comment_id uuid NOT NULL REFERENCES public.umapi_demo_post_comments(id) ON DELETE CASCADE,user_id text NOT NULL,PRIMARY KEY(comment_id,user_id))`,
 sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES ('00000000-0000-4000-8000-000000000001','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000002','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000003','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000004','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000005','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000006','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000007','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000008','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000009','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000010','system:daily','meisa','','') ON CONFLICT DO NOTHING`,
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   stage='write';
+  // Member profiles expose only nickname and verified-member connections, never email.
+  const followAction=req.method==='POST'&&req.body?.action==='followUser';
+  if(followAction||(req.method==='GET'&&req.query?.memberProfile!==undefined)){
+   const requested=followAction?req.body.target:req.query.memberProfile;
+   if(typeof requested!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(requested))return res.status(400).json({error:'input'});
+   const target=requested==='me'&&!followAction?id:requested;
+   if(followAction&&(target===id||typeof req.body.active!=='boolean'))return res.status(400).json({error:'input'});
+   stage='read';
+   const member=await sql`SELECT id::text AS id,COALESCE(name,'うまぴユーザー') AS name FROM neon_auth."user" WHERE id::text=${target} AND "emailVerified"=true LIMIT 1`;
+   if(!member.length)return res.status(404).json({error:'member'});
+   if(followAction){
+    stage='write';
+    if(req.body.active)await sql`INSERT INTO public.umapi_demo_user_follows(follower_id,followed_id) VALUES(${id},${target}) ON CONFLICT DO NOTHING`;
+    else await sql`DELETE FROM public.umapi_demo_user_follows WHERE follower_id=${id} AND followed_id=${target}`;
+   }
+   stage='read';
+   const [counts]=await sql`SELECT (SELECT count(*)::int FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.follower_id AND u."emailVerified"=true WHERE f.followed_id=${target}) AS followers,(SELECT count(*)::int FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.followed_id AND u."emailVerified"=true WHERE f.follower_id=${target}) AS following_count,EXISTS(SELECT 1 FROM public.umapi_demo_user_follows WHERE follower_id=${id} AND followed_id=${target}) AS following`;
+   const list=req.method==='GET'?req.query?.connections:undefined;
+   if(list!==undefined&&!['followers','following'].includes(list))return res.status(400).json({error:'input'});
+   let connections;
+   if(list==='followers')connections=await sql`SELECT u.id::text AS id,COALESCE(u.name,'うまぴユーザー') AS name FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.follower_id AND u."emailVerified"=true WHERE f.followed_id=${target} ORDER BY f.created_at DESC,u.id LIMIT 50`;
+   if(list==='following')connections=await sql`SELECT u.id::text AS id,COALESCE(u.name,'うまぴユーザー') AS name FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.followed_id AND u."emailVerified"=true WHERE f.follower_id=${target} ORDER BY f.created_at DESC,u.id LIMIT 50`;
+   return res.status(200).json({member:{...member[0],...counts,mine:target===id},connections});
+  }
   // Notifications are derived from current, persisted interactions. No extra reaction write.
   if((req.method==='GET'&&req.query?.inbox==='1')||(req.method==='POST'&&req.body?.action==='readNotifications')){
    const keys=req.method==='POST'?req.body.keys:[];
@@ -48,6 +74,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     SELECT md5('comment:'||c.id::text),'comment',c.post_id,c.user_id,c.created_at,left(c.body,160)
     FROM public.umapi_demo_posts p JOIN public.umapi_demo_post_comments c ON c.post_id=p.id
     WHERE p.user_id=${id} AND c.user_id<>${id} AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})
+    UNION ALL
+    SELECT md5('follow:'||f.followed_id||':'||f.follower_id),'follow',NULL::uuid,f.follower_id,f.created_at,''::text
+    FROM public.umapi_demo_user_follows f WHERE f.followed_id=${id}
    ), visible AS (
     SELECT e.*,COALESCE(u.name,'うまぴユーザー') AS author FROM events e JOIN neon_auth."user" u ON u.id::text=e.actor_id
    ), marked AS (
@@ -55,7 +84,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     SELECT ${id},event_key FROM visible WHERE event_key IN(SELECT jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb))
     ON CONFLICT DO NOTHING RETURNING event_key
    ), items AS (
-    SELECT v.event_key,v.kind,v.post_id::text AS post_id,v.created_at,v.excerpt,v.author,
+    SELECT v.event_key,v.kind,v.post_id::text AS post_id,v.actor_id,v.created_at,v.excerpt,v.author,
     (nr.event_key IS NOT NULL OR m.event_key IS NOT NULL) AS is_read
     FROM visible v LEFT JOIN public.umapi_demo_notification_reads nr ON nr.recipient_id=${id} AND nr.event_key=v.event_key
     LEFT JOIN marked m ON m.event_key=v.event_key
@@ -105,7 +134,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      }else if(b.action==='deleteComment')await sql`DELETE FROM public.umapi_demo_post_comments WHERE id=${b.commentId} AND post_id=${b.id} AND user_id=${id}`;
      else if(b.action==='reportComment')await sql`INSERT INTO public.umapi_demo_comment_reports(comment_id,user_id) SELECT id,${id} FROM public.umapi_demo_post_comments WHERE id=${b.commentId} AND post_id=${b.id} AND user_id<>${id} ON CONFLICT DO NOTHING`;
      stage='read';
-     const comments=await sql`SELECT c.id::text AS id,c.body,c.created_at,(count(*) OVER())::int AS total,(c.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_comments c JOIN neon_auth."user" u ON u.id::text=c.user_id WHERE c.post_id=${b.id} AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports r WHERE r.comment_id=c.id AND r.user_id=${id}) ORDER BY c.created_at DESC,c.id DESC LIMIT 50`;
+     const comments=await sql`SELECT c.id::text AS id,c.body,c.created_at,c.user_id AS author_id,(count(*) OVER())::int AS total,(c.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_comments c JOIN neon_auth."user" u ON u.id::text=c.user_id WHERE c.post_id=${b.id} AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports r WHERE r.comment_id=c.id AND r.user_id=${id}) ORDER BY c.created_at DESC,c.id DESC LIMIT 50`;
      const commentCount=comments[0]?.total??0;
      return res.status(200).json({comments:comments.reverse().map(({total,...comment})=>comment),commentCount});
     }
@@ -121,7 +150,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    }else return res.status(400).json({error:'input'});
   }
   stage='read';
-  const postsQuery=sql`SELECT p.id::text AS id,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.created_at,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
+  const postsQuery=sql`SELECT p.id::text AS id,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.created_at,p.user_id AS author_id,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='repost') AS reposts,
   (SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments,
