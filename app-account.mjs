@@ -346,7 +346,7 @@ function paintNotificationBadge(){
  b.style.position='relative';b.title='通知';
  let badge=b.querySelector('[data-notice-badge]');
  if(!badge){badge=document.createElement('span');badge.dataset.noticeBadge='';badge.style.cssText='position:absolute;top:-2px;right:-3px;border:2px solid white;background:#d84463;color:white;border-radius:12px;min-width:18px;padding:1px 4px;font-size:10px;font-weight:700;line-height:14px;box-sizing:border-box;text-align:center;pointer-events:none';b.append(badge);}
- const unread=a?.state==='member'?a.noticeUnread||0:0;badge.hidden=!unread;badge.textContent=unread>99?'99+':String(unread);b.title=unread?'未読通知 '+unread+'件':'通知';
+ const unread=a?.state==='member'?a.noticeUnread||0:0;badge.hidden=!unread;badge.textContent=unread>99?'99+':String(unread);b.title=unread?'未読通知 '+unread+'件':'通知';b.setAttribute('aria-description',unread?'未読 '+unread+'件':'');
 }
 function acceptNotifications(a,data){
  if(!Array.isArray(data.notifications)||!Number.isInteger(data.unread)||data.unread<0)throw Error('notifications');
@@ -381,7 +381,7 @@ function openNotifications(){
  const current=()=>d.isConnected&&d.open&&window.umapiAccount===a;
  const controls=()=>{q('refresh').disabled=busy;q('all').disabled=busy||!a.notices?.some(n=>!n.is_read);q('back').disabled=busy;for(const b of q('list').querySelectorAll('button'))b.disabled=busy;};
  const showList=()=>{
-  detail=false;q('title').textContent='通知';q('back').hidden=true;q('toolbar').style.display='flex';
+  detail=false;q('title').textContent='通知';q('back').hidden=true;q('back').style.display='none';q('toolbar').style.display='flex';
   const rows=a.notices;
   if(!Array.isArray(rows)){q('list').innerHTML='<p class="mute">通知を読み込み中…</p>';controls();return;}
   q('list').innerHTML=rows.length?rows.map(n=>'<button type="button" data-notice-key="'+n.event_key+'" style="width:100%;display:flex;gap:12px;text-align:left;align-items:flex-start;border:0;border-bottom:1px solid #e5e9e6;background:'+(n.is_read?'white':'#eff7f1')+';padding:14px 8px;color:#193c30;font:inherit;cursor:pointer"><span style="flex:0 0 38px;width:38px;height:38px;border-radius:50%;background:#f4f6f4;display:grid;place-items:center;color:'+noticeColors[n.kind]+'"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+reactionIcons[n.kind==='comment'?'comments':n.kind]+'</svg></span><span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>'+postEscape(n.author)+'</b>さんがあなたの投稿に'+noticeLabels[n.kind]+(n.kind==='comment'&&n.excerpt?'<span style="display:block;margin-top:5px;color:#63716a">'+postEscape(n.excerpt)+'</span>':'')+'<small style="display:block;color:#63716a;margin-top:6px">'+postEscape(noticeDate(n.created_at))+'</small></span>'+(!n.is_read?'<span aria-label="未読" style="width:8px;height:8px;flex:0 0 8px;background:#d84463;border-radius:50%;margin-top:8px"></span>':'')+'</button>').join(''):'<p style="text-align:center;color:#63716a;padding:40px 10px">まだ通知はありません。</p>';
@@ -407,7 +407,7 @@ function openNotifications(){
    const p=data.post;if(!p||p.id!==n.post_id)throw Error('post');
    let marked=true;if(!n.is_read)marked=await markNotifications(a,[n.event_key]);
    if(!current())return;
-   detail=true;q('title').textContent='投稿';q('back').hidden=false;q('toolbar').style.display='none';
+   detail=true;q('title').textContent='投稿';q('back').hidden=false;q('back').style.display='inline-flex';q('toolbar').style.display='none';
    const photo=postPhoto(p.photo);
    q('list').innerHTML='<article style="padding:16px 0"><b style="overflow-wrap:anywhere">'+postEscape(p.author)+'</b><p class="mute" style="font-size:12px">'+postEscape(noticeDate(p.created_at))+'</p>'+(photo?'<img alt="投稿写真" src="'+photo+'" style="'+photoStyle+'">':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+postEscape(p.body)+'</p><button type="button" class="btn soft" data-notice-comments="'+p.id+'">コメントを見る</button></article>';
    q('status').textContent=marked?'': '既読を保存できませんでした。通知一覧から再試行してください。';
