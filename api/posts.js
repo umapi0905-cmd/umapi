@@ -1,5 +1,6 @@
 const { neon } = require('@neondatabase/serverless');
 let schemaReady=null;
+let cachedJwks=null,cachedJwksUrl='';
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method)) return res.status(405).json({error:'method'});
@@ -11,7 +12,9 @@ module.exports = async function(req,res){
   stage='session';
   const {createRemoteJWKSet,jwtVerify}=await import('jose');
   const base=new URL(process.env.NEON_AUTH_URL);
-  const jwks=createRemoteJWKSet(new URL(base.href.replace(/\/$/,'')+'/.well-known/jwks.json'));
+  const jwksUrl=base.href.replace(/\/$/,'')+'/.well-known/jwks.json';
+  if(!cachedJwks||cachedJwksUrl!==jwksUrl){cachedJwks=createRemoteJWKSet(new URL(jwksUrl));cachedJwksUrl=jwksUrl;}
+  const jwks=cachedJwks;
   let payload;
   try{({payload}=await jwtVerify(match[1],jwks,{issuer:base.origin,requiredClaims:['sub','exp'],algorithms:['EdDSA','RS256','ES256']}));}catch(e){console.warn('posts JWT verification failed',e.code||'unknown');return res.status(401).json({error:'auth',stage:'session'});}
   if(typeof payload.sub!=='string'||!payload.sub)return res.status(401).json({error:'auth'});
@@ -43,6 +46,11 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      if(typeof b.active!=='boolean'||(b.action==='repost'&&b.id.startsWith('00000000-0000-4000-8000-')))return res.status(400).json({error:'input'});
      if(b.active)await sql`INSERT INTO public.umapi_demo_post_reactions(post_id,user_id,kind) VALUES(${b.id},${id},${b.action}) ON CONFLICT DO NOTHING`;
      else await sql`DELETE FROM public.umapi_demo_post_reactions WHERE post_id=${b.id} AND user_id=${id} AND kind=${b.action}`;
+     if(b.action==='like'&&b.compact===true){
+      stage='read';
+      const [reaction]=await sql`SELECT count(*)::int AS likes,COALESCE(bool_or(user_id=${id}),false) AS liked FROM public.umapi_demo_post_reactions WHERE post_id=${b.id} AND kind='like'`;
+      return res.status(200).json({reaction:{id:b.id,...reaction}});
+     }
     }else{
      if(b.action!=='comments'&&(typeof b.commentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(b.commentId)))return res.status(400).json({error:'input'});
      if(b.action==='comment'){
@@ -52,8 +60,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      }else if(b.action==='deleteComment')await sql`DELETE FROM public.umapi_demo_post_comments WHERE id=${b.commentId} AND post_id=${b.id} AND user_id=${id}`;
      else if(b.action==='reportComment')await sql`INSERT INTO public.umapi_demo_comment_reports(comment_id,user_id) SELECT id,${id} FROM public.umapi_demo_post_comments WHERE id=${b.commentId} AND post_id=${b.id} AND user_id<>${id} ON CONFLICT DO NOTHING`;
      stage='read';
-     const comments=await sql`SELECT c.id::text AS id,c.body,c.created_at,(c.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_comments c JOIN neon_auth."user" u ON u.id::text=c.user_id WHERE c.post_id=${b.id} AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports r WHERE r.comment_id=c.id AND r.user_id=${id}) ORDER BY c.created_at DESC,c.id DESC LIMIT 50`;
-     return res.status(200).json({comments:comments.reverse()});
+     const comments=await sql`SELECT c.id::text AS id,c.body,c.created_at,(count(*) OVER())::int AS total,(c.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_comments c JOIN neon_auth."user" u ON u.id::text=c.user_id WHERE c.post_id=${b.id} AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports r WHERE r.comment_id=c.id AND r.user_id=${id}) ORDER BY c.created_at DESC,c.id DESC LIMIT 50`;
+     const commentCount=comments[0]?.total??0;
+     return res.status(200).json({comments:comments.reverse().map(({total,...comment})=>comment),commentCount});
     }
    }
    else if(b.action==='create'){
