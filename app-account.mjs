@@ -126,12 +126,42 @@ function openFanComposer(){
  if(a.state==='guest'){location.href='/account';return;}
  if(a.state!=='member'||document.getElementById('umapi-fan-compose'))return;
  const d=document.createElement('dialog');d.id='umapi-fan-compose';
- d.style.cssText='width:min(390px,calc(100% - 32px));max-height:85dvh;position:fixed;inset:0;margin:auto;overflow:auto;border:0;border-radius:20px;padding:20px;background:#fafbf8;color:#193c30;font:inherit;box-sizing:border-box';
- d.innerHTML='<form style="display:grid;gap:12px"><h2>新しい投稿</h2><p style="font-size:13px">投稿はログイン済みの他の利用者に表示されます。許可のある写真のみ投稿してください。個人情報は載せないでください。</p><fieldset style="border:1px solid #a6b8ac;border-radius:8px;padding:10px;display:grid;gap:8px"><legend>馬をタグ付け（任意）</legend><small>タグなしでも投稿できます。複数選択可。</small><label><input type="checkbox" name="horse" value="solaris"> ソラリス</label><label><input type="checkbox" name="horse" value="dorado"> ドラド</label><label><input type="checkbox" name="horse" value="meisa"> メイサ</label></fieldset><label for="fp-body">本文（500文字まで）</label><textarea id="fp-body" rows="4" maxlength="500" placeholder="馬の話や今日のできごと…" style="padding:10px;border:1px solid #a6b8ac;border-radius:8px"></textarea><label for="fp-file">写真（任意）</label><input type="file" id="fp-file" accept="image/jpeg,image/png,image/webp" style="max-width:100%"><img id="fp-preview" alt="投稿写真のプレビュー" style="width:100%;max-height:250px;object-fit:contain" hidden><button type="button" id="fp-remove" class="btn soft">写真を外す</button><p id="fp-status" role="status" style="font-size:13px"></p><button type="submit" class="btn primary">投稿する</button><button type="button" id="fp-cancel" class="btn soft">キャンセル</button></form>';
+ d.style.cssText='width:min(560px,calc(100% - 24px));max-height:90dvh;position:fixed;inset:0;margin:auto;overflow:auto;border:1px solid #e4e8e5;border-radius:20px;padding:0;background:#fff;color:#202522;font:inherit;box-sizing:border-box';
+ d.innerHTML=`<style>
+ #umapi-fan-compose form{margin:0;padding:16px;display:grid;gap:16px;box-sizing:border-box}
+ #umapi-fan-compose *{box-sizing:border-box}
+ #umapi-fan-compose [hidden]{display:none!important}
+ #umapi-fan-compose .fp-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding-bottom:14px;border-bottom:1px solid #e5e7e6}
+ #umapi-fan-compose button{cursor:pointer;font:inherit}
+ #umapi-fan-compose .fp-icon{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border:0;background:transparent;color:#57615b;padding:8px;border-radius:10px}
+ #umapi-fan-compose .fp-send{justify-self:end;border:0;border-radius:12px;background:#193c30;color:white;padding:10px 13px;font-weight:700;font-size:13px;white-space:nowrap}
+ #umapi-fan-compose .fp-send:disabled{opacity:.45}
+ #umapi-fan-compose .fp-chip{position:relative;display:inline-flex;cursor:pointer}
+ #umapi-fan-compose .fp-chip input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+ #umapi-fan-compose .fp-chip span{display:block;border:1px solid #e5e9e6;border-radius:999px;padding:9px 12px;background:#f6f8f6;font-size:14px}
+ #umapi-fan-compose .fp-chip input:checked+span{background:#e0efe5;color:#193c30;border-color:#42815e;font-weight:700}
+ #umapi-fan-compose .fp-chip input:focus-visible+span{outline:2px solid #42815e}
+ #umapi-fan-compose textarea{display:block;width:100%;min-height:140px;resize:vertical;border:0;background:white;padding:8px 0;outline-offset:2px;font:inherit;line-height:1.65;color:#202522}
+ #umapi-fan-compose::backdrop{background:#0006}
+ @media(max-width:480px){#umapi-fan-compose{width:calc(100% - 16px)!important;max-height:92dvh!important}#umapi-fan-compose form{padding:14px;gap:12px}}
+ </style><form>
+ <header class="fp-head"><button type="button" id="fp-cancel" aria-label="閉じる" class="fp-icon" style="justify-self:start;font-size:25px">×</button><h2 style="margin:0;font-size:17px;white-space:nowrap">新しい投稿</h2><button type="submit" id="fp-send" class="fp-send">投稿する</button></header>
+ <div style="display:flex;gap:12px;align-items:flex-start"><div style="width:42px;height:42px;border-radius:50%;background:#eef1ef;display:grid;place-items:center;flex-shrink:0;overflow:hidden"><img id="fp-avatar" alt="" hidden style="width:100%;height:100%;object-fit:cover"><svg id="fp-avatar-placeholder" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></svg></div><div style="flex:1;min-width:0"><b id="fp-name" style="overflow-wrap:anywhere"></b><textarea id="fp-body" aria-label="投稿本文" maxlength="500" placeholder="馬の話や今日のできごと…"></textarea></div></div>
+ <div style="position:relative" id="fp-photo-area" hidden><img id="fp-preview" alt="投稿写真のプレビュー" style="width:100%;max-height:250px;object-fit:contain;border-radius:12px" hidden><button type="button" id="fp-remove" aria-label="写真を外す" class="fp-icon" style="position:absolute;top:4px;right:4px;background:#fff">×</button></div>
+ <div style="display:flex;align-items:center;gap:4px"><input type="file" id="fp-file" accept="image/jpeg,image/png,image/webp" hidden><button type="button" id="fp-pick" class="fp-icon" aria-label="写真を追加"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-5 4 4 3-3 6 6"/></svg></button><button type="button" id="fp-hash" class="fp-icon" aria-label="ハッシュタグを入力" style="font-size:25px">#</button><span id="fp-count" style="margin-left:auto;font-size:12px;color:#69736c">0 / 500</span></div>
+ <section style="border-top:1px solid #e5e7e6;padding-top:16px"><div style="display:flex;gap:10px;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#57615b" stroke-width="1.8" stroke-linejoin="round"><path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="8" cy="8" r="1.5"/></svg><div><b>馬をタグ付けする</b><div style="font-size:12px;color:#69736c;margin-top:4px">任意・複数選択可能</div></div></div><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><label class="fp-chip"><input type="checkbox" name="horse" value="solaris"><span>＋ ソラリス</span></label><label class="fp-chip"><input type="checkbox" name="horse" value="dorado"><span>＋ ドラド</span></label><label class="fp-chip"><input type="checkbox" name="horse" value="meisa"><span>＋ メイサ</span></label></div></section>
+ <p style="font-size:11px;color:#69736c;margin:0;line-height:1.5">ログイン済みの利用者に公開されます。許可のある写真のみ投稿し、個人情報は載せないでください。</p><p id="fp-status" role="status" style="font-size:13px;margin:0;color:#a43b32" hidden></p></form>`;
  document.body.append(d);const form=d.querySelector('form'),q=id=>d.querySelector('#fp-'+id);
  let photo='',busy=false,processing=false,postId=crypto.randomUUID();
- const controls=()=>{for(const el of form.elements)el.disabled=busy||processing;};
- const preview=()=>{q('preview').hidden=!photo;if(photo)q('preview').src=photo;else q('preview').removeAttribute('src');};
+ q('name').textContent=a.user.name||'うまぴユーザー';
+ const avatar=safePhoto(a.profile?.photo);if(avatar){q('avatar').src=avatar;q('avatar').hidden=false;q('avatar-placeholder').style.display='none';}
+ const controls=()=>{for(const el of form.elements)el.disabled=busy||processing;q('send').disabled=busy||processing||(!q('body').value.trim()&&!photo);q('count').textContent=q('body').value.length+' / 500';};
+ const preview=()=>{q('preview').hidden=!photo;q('photo-area').hidden=!photo;if(photo)q('preview').src=photo;else q('preview').removeAttribute('src');controls();};
+ q('body').addEventListener('input',controls);
+ q('pick').onclick=()=>q('file').click();
+ q('hash').onclick=()=>{const el=q('body');if(el.value.length>=500)return;el.setRangeText('#',el.selectionStart,el.selectionEnd,'end');el.focus();controls();};
+ for(const el of form.querySelectorAll('input[name=horse]'))el.addEventListener('change',()=>{el.nextElementSibling.textContent=(el.checked?'✓ ':'＋ ')+horseNames[el.value];});
+ q('status').hidden=false;controls();
  q('remove').onclick=()=>{photo='';q('file').value='';preview();};
  q('file').onchange=async()=>{const file=q('file').files[0];if(!file)return;processing=true;controls();q('status').textContent='写真を準備しています…';let url;
  try{if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15000000)throw Error('image');url=URL.createObjectURL(file);const img=new Image();img.src=url;await img.decode();if(!img.width||!img.height)throw Error('image');const scale=Math.min(1,900/Math.max(img.width,img.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);let next='';for(const quality of [.78,.6,.4,.25]){next=postPhoto(canvas.toDataURL('image/jpeg',quality));if(next)break;}if(!next)throw Error('image');photo=next;preview();q('status').textContent='';}catch{q('status').textContent='15MB以下のJPEG・PNG・WebP写真を選択してください。';}finally{if(url)URL.revokeObjectURL(url);processing=false;controls();}};
