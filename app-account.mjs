@@ -229,7 +229,7 @@ window.umapiFanFeed=function(horse=''){
   if(!/^[0-9a-f-]{36}$/i.test(p.id))continue;
   const photo=postPhoto(p.photo);
   const when=new Date(p.created_at);
-  h+='<article style="padding:14px 0;border-bottom:1px solid var(--line)">'+(p.repost_author?'<p style="color:#63716a;font-size:12px;margin:0 0 8px">↻ '+postEscape(p.repost_author)+' が再投稿</p>':'')+'<div class="row" style="justify-content:space-between"><div class="grow">'+memberName(p.author_id,p.author,p.mine)+'<p class="mute" style="font-size:12px">'+(p.horse_ids||[p.horse_id]).filter(id=>Object.hasOwn(horseNames,id)).map(id=>'<button type="button" data-act="horse" data-arg="'+id+'" style="color:#286348;background:#eaf3ed;border:0;border-radius:12px;padding:4px 8px;margin-right:4px;font:inherit">#'+horseNames[id]+'</button>').join('')+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+'</p></div><button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo?'<img loading="lazy" decoding="async" alt="投稿写真" src="'+photo+'" style="'+photoStyle+'">':p.has_photo?'<div data-feed-photo="'+p.id+'" role="status" style="min-height:90px;background:#f3f5f3;border-radius:12px;margin-top:10px;display:grid;place-items:center;font-size:12px;color:#63716a">'+(p.photoError?'写真を取得できませんでした。更新してください。':'写真を読み込み中…')+'</div>':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
+  h+='<article style="padding:14px 0;border-bottom:1px solid var(--line)">'+(p.repost_author?'<p style="color:#63716a;font-size:12px;margin:0 0 8px">↻ '+memberName(p.repost_author_id,p.repost_author)+' が再投稿</p>':'')+'<div class="row" style="justify-content:space-between"><div class="grow">'+memberName(p.author_id,p.author,p.mine)+'<p class="mute" style="font-size:12px">'+(p.horse_ids||[p.horse_id]).filter(id=>Object.hasOwn(horseNames,id)).map(id=>'<button type="button" data-act="horse" data-arg="'+id+'" style="color:#286348;background:#eaf3ed;border:0;border-radius:12px;padding:4px 8px;margin-right:4px;font:inherit">#'+horseNames[id]+'</button>').join('')+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+'</p></div><button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo?'<img loading="lazy" decoding="async" alt="投稿写真" src="'+photo+'" style="'+photoStyle+'">':p.has_photo?'<div data-feed-photo="'+p.id+'" role="status" style="min-height:90px;background:#f3f5f3;border-radius:12px;margin-top:10px;display:grid;place-items:center;font-size:12px;color:#63716a">'+(p.photoError?'写真を取得できませんでした。更新してください。':'写真を読み込み中…')+'</div>':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
  }
  return h+'</section>';
 };
@@ -292,7 +292,7 @@ function openFanComposer(horse=''){
 async function openFanComments(postId){
  if(document.getElementById('umapi-fan-comments'))return;
  const account=window.umapiAccount;
- const d=document.createElement('dialog');d.id='umapi-fan-comments';d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 24px));max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:18px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
+ const d=document.createElement('dialog');d.id='umapi-fan-comments';d.dataset.postId=postId;d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 24px));max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:18px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
  d.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e5e9e6;padding-bottom:10px"><h2 style="margin:0;font-size:18px">コメント</h2><button type="button" id="fc-close" aria-label="閉じる" style="border:0;background:transparent;font-size:24px;min-width:44px;min-height:44px">×</button></div><div id="fc-list" style="min-height:100px;padding:12px 0"></div><form style="display:flex;gap:8px;align-items:center"><textarea id="fc-body" aria-label="コメント本文" maxlength="500" rows="2" placeholder="コメントを入力…" style="flex:1;min-width:0;border:1px solid #dce4de;border-radius:12px;padding:10px;font:inherit"></textarea><button type="submit" class="btn primary sm">送信</button></form><p id="fc-status" role="status" style="font-size:12px"></p>';
  document.body.append(d);const q=id=>d.querySelector('#fc-'+id),form=d.querySelector('form');let busy=false,commentId=crypto.randomUUID();
  const controls=()=>{for(const el of form.elements)el.disabled=busy;q('close').disabled=busy;for(const el of q('list').querySelectorAll('button'))el.disabled=busy;};
@@ -375,7 +375,7 @@ function openNotifications(){
  if(a?.state!=='member'){if(typeof toast==='function')toast('アカウントを確認中です。再試行してください。');return;}
  if(document.getElementById('umapi-notifications'))return;
  const d=document.createElement('dialog');d.id='umapi-notifications';d.setAttribute('aria-labelledby','un-title');
- d.style.cssText='width:min(480px,calc(100% - 24px));height:min(720px,85dvh);max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:16px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
+ d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 24px));height:min(720px,85dvh);max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:16px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
  d.innerHTML='<header style="display:flex;align-items:center;gap:10px;position:sticky;top:-16px;background:white;z-index:1;padding:8px 0;border-bottom:1px solid #e5e9e6"><button type="button" id="un-back" aria-label="通知一覧に戻る" class="btn soft sm" hidden>‹ 戻る</button><h2 id="un-title" style="flex:1;font-size:20px;margin:0">通知</h2><button type="button" id="un-close" aria-label="閉じる" style="border:0;background:transparent;font-size:26px;min-width:44px;min-height:44px">×</button></header><div id="un-toolbar" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:12px 0;flex-wrap:wrap"><button type="button" class="btn soft sm" id="un-refresh">更新</button><button type="button" class="btn soft sm" id="un-all">表示中をすべて既読</button></div><p id="un-status" role="status" style="font-size:12px;margin:4px 0;color:#63716a"></p><div id="un-list"></div>';
  document.body.append(d);const q=id=>d.querySelector('#un-'+id);let busy=false,detail=false;
  const current=()=>d.isConnected&&d.open&&window.umapiAccount===a;
@@ -391,7 +391,11 @@ function openNotifications(){
   detail=false;q('title').textContent='通知';q('back').hidden=true;q('back').style.display='none';q('toolbar').style.display='flex';
   const rows=a.notices;
   if(!Array.isArray(rows)){q('list').innerHTML='<p class="mute">通知を読み込み中…</p>';controls();return;}
-  q('list').innerHTML=rows.length?rows.map(n=>'<div style="border-bottom:1px solid #e5e9e6"><button type="button" data-notice-key="'+n.event_key+'" style="width:100%;display:flex;gap:12px;text-align:left;align-items:flex-start;border:0;border-bottom:1px solid #e5e9e6;background:'+(n.is_read?'white':'#eff7f1')+';padding:14px 8px;color:#193c30;font:inherit;cursor:pointer"><span style="flex:0 0 38px;width:38px;height:38px;border-radius:50%;background:#f4f6f4;display:grid;place-items:center;color:'+noticeColors[n.kind]+'"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(n.kind==='follow'?'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6m-3-3h6"/>':reactionIcons[n.kind==='comment'?'comments':n.kind])+'</svg></span><span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>'+postEscape(n.author)+'</b>さんが'+(n.kind==='follow'?'あなたを':'あなたの投稿に')+noticeLabels[n.kind]+(n.kind==='comment'&&n.excerpt?'<span style="display:block;margin-top:5px;color:#63716a">'+postEscape(n.excerpt)+'</span>':'')+'<small style="display:block;color:#63716a;margin-top:6px">'+postEscape(noticeDate(n.created_at))+'</small></span>'+(!n.is_read?'<span aria-label="未読" style="width:8px;height:8px;flex:0 0 8px;background:#d84463;border-radius:50%;margin-top:8px"></span>':'')+'</button>'+(n.kind!=='follow'&&validMemberId(n.actor_id)?'<button type="button" data-notice-actor="'+n.event_key+'" class="btn soft sm" style="margin:0 8px 8px 58px">プロフィールを見る</button>':'')+'</div>').join(''):'<p style="text-align:center;color:#63716a;padding:40px 10px">まだ通知はありません。</p>';
+  q('list').innerHTML=rows.length?rows.map(n=>{
+   const profileName=validMemberId(n.actor_id)?'<button type="button" data-notice-actor="'+n.event_key+'" style="font:inherit;font-weight:700;color:#286348;border:0;background:transparent;text-align:left;text-decoration:underline;text-underline-offset:3px;padding:5px 0;overflow-wrap:anywhere" aria-label="'+postEscape(n.author)+'さんのプロフィール">'+postEscape(n.author)+'</button>':'<b>'+postEscape(n.author)+'</b>';
+   const artwork=n.kind==='follow'?'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6m-3-3h6"/>':reactionIcons[n.kind==='comment'?'comments':n.kind];
+   return '<div style="display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid #e5e9e6;background:'+(n.is_read?'white':'#eff7f1')+';padding:12px 8px"><span style="flex:0 0 38px;width:38px;height:38px;border-radius:50%;background:#f4f6f4;display:grid;place-items:center;color:'+noticeColors[n.kind]+'"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+artwork+'</svg></span><div style="flex:1;min-width:0;overflow-wrap:anywhere">'+profileName+'<button type="button" data-notice-key="'+n.event_key+'" style="display:block;width:100%;text-align:left;border:0;background:transparent;color:#193c30;font:inherit;cursor:pointer;padding:4px 0">さんが'+(n.kind==='follow'?'あなたを':'あなたの投稿に')+noticeLabels[n.kind]+(n.kind==='comment'&&n.excerpt?'<span style="display:block;margin-top:5px;color:#63716a">'+postEscape(n.excerpt)+'</span>':'')+'<small style="display:block;color:#63716a;margin-top:6px">'+postEscape(noticeDate(n.created_at))+(n.kind==='follow'?' ・ プロフィールを見る':' ・ 投稿を見る')+'</small></button></div>'+(!n.is_read?'<span aria-label="未読" style="width:8px;height:8px;flex:0 0 8px;background:#d84463;border-radius:50%;margin-top:8px"></span>':'')+'</div>';
+  }).join(''):'<p style="text-align:center;color:#63716a;padding:40px 10px">まだ通知はありません。</p>';
   q('status').textContent='未読 '+(a.noticeUnread||0)+'件 ・ 未読優先で最大50件を表示';controls();
  };
  async function reload(){
@@ -419,7 +423,7 @@ function openNotifications(){
    if(!current())return;
    detail=true;q('title').textContent='投稿';q('back').hidden=false;q('back').style.display='inline-flex';q('toolbar').style.display='none';
    const photo=postPhoto(p.photo);
-   q('list').innerHTML='<article style="padding:16px 0"><b style="overflow-wrap:anywhere">'+postEscape(p.author)+'</b><p class="mute" style="font-size:12px">'+postEscape(noticeDate(p.created_at))+'</p>'+(photo?'<img alt="投稿写真" src="'+photo+'" style="'+photoStyle+'">':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+postEscape(p.body)+'</p><button type="button" class="btn soft" data-notice-comments="'+p.id+'">コメントを見る</button></article>';
+   q('list').innerHTML='<article style="padding:16px 0">'+memberName('me',p.author,true)+'<p class="mute" style="font-size:12px">'+postEscape(noticeDate(p.created_at))+'</p>'+(photo?'<img alt="投稿写真" src="'+photo+'" style="'+photoStyle+'">':'')+'<p style="white-space:pre-wrap;overflow-wrap:anywhere">'+postEscape(p.body)+'</p><button type="button" class="btn soft" data-notice-comments="'+p.id+'">コメントを見る</button></article>';
    q('status').textContent=marked?'': '既読を保存できませんでした。通知一覧から再試行してください。';
   }catch(err){if(current()){q('status').textContent=String(err.message).startsWith('F404')?'投稿は削除されたか、表示できません。更新してください。':'投稿を取得できませんでした。再試行してください。';}}
   finally{busy=false;if(current())controls();}
@@ -437,17 +441,17 @@ function memberName(id,name,mine=false){
  const label=postEscape(name||'うまぴユーザー');
  return validMemberId(id)?'<button type="button" data-member-profile="'+(mine?'me':id)+'" style="padding:4px 0;border:0;background:transparent;color:#286348;font:inherit;font-weight:700;text-align:left;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-underline-offset:3px">'+label+'</button>':'<b style="overflow-wrap:anywhere">'+label+'</b>';
 }
-function openMemberProfile(target,returnToNotifications=null){
+function openMemberProfile(target,returnToPrevious=null){
  const a=window.umapiAccount;
  if(a?.state==='guest'){location.href='/account';return;}
  if(a?.state!=='member'||!validMemberId(target)||document.getElementById('umapi-member-profile'))return;
  const d=document.createElement('dialog');d.id='umapi-member-profile';d.setAttribute('aria-labelledby','mp-title');
- d.style.cssText='width:min(480px,calc(100% - 24px));max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:18px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
- d.innerHTML='<header style="display:flex;align-items:center;gap:8px;border-bottom:1px solid #e5e9e6;padding-bottom:10px"><button type="button" class="btn soft sm" id="mp-back" hidden>‹ 戻る</button><h2 id="mp-title" style="font-size:18px;flex:1;margin:0">プロフィール</h2><button type="button" id="mp-close" aria-label="閉じる" style="border:0;background:transparent;font-size:26px;min-width:44px;min-height:44px">×</button></header><div id="mp-content" style="padding:16px 0"></div><p id="mp-status" role="status" style="font-size:13px;color:#63716a"></p><button type="button" class="btn soft sm" id="mp-retry" hidden>再試行</button>';
+ d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 24px));height:fit-content;max-height:85dvh;overflow:auto;border:1px solid #e5e9e6;border-radius:20px;padding:18px;background:white;color:#193c30;box-sizing:border-box;font:inherit';
+ d.innerHTML='<style>#umapi-member-profile [hidden]{display:none!important}#umapi-member-profile::backdrop{background:#0006}</style><header style="display:flex;align-items:center;gap:8px;border-bottom:1px solid #e5e9e6;padding-bottom:10px"><button type="button" class="btn soft sm" id="mp-back" hidden>‹ 戻る</button><h2 id="mp-title" style="font-size:18px;flex:1;margin:0">プロフィール</h2><button type="button" id="mp-close" aria-label="閉じる" style="border:0;background:transparent;font-size:26px;min-width:44px;min-height:44px">×</button></header><div id="mp-content" style="padding:16px 0"></div><p id="mp-status" role="status" style="font-size:13px;color:#63716a"></p><button type="button" class="btn soft sm" id="mp-retry" hidden>再試行</button>';
  document.body.append(d);const q=id=>d.querySelector('#mp-'+id);
  let busy=false,member=null,view={target,list:''},stack=[];
  const current=()=>d.open&&d.isConnected&&window.umapiAccount===a;
- const controls=()=>{q('back').hidden=!stack.length&&!returnToNotifications;q('back').style.display=q('back').hidden?'none':'inline-flex';q('back').disabled=busy&&!!stack.length;q('retry').disabled=busy;for(const b of q('content').querySelectorAll('button'))b.disabled=busy;};
+ const controls=()=>{q('back').hidden=!stack.length&&!returnToPrevious;q('back').style.display=q('back').hidden?'none':'inline-flex';q('back').disabled=busy&&!!stack.length;q('retry').disabled=busy;for(const b of q('content').querySelectorAll('button'))b.disabled=busy;};
  function draw(data){
   const p=data.member;
   if(!p||!validMemberId(p.id)||typeof p.name!=='string'||typeof p.following!=='boolean'||typeof p.mine!=='boolean'||!Number.isInteger(p.followers)||!Number.isInteger(p.following_count))throw Error('profile');
@@ -474,7 +478,7 @@ function openMemberProfile(target,returnToNotifications=null){
  }
  q('close').onclick=()=>d.close();d.addEventListener('close',()=>d.remove());
  q('retry').onclick=()=>load();
- q('back').onclick=()=>{if(stack.length){if(!busy){view=stack.pop();q('content').replaceChildren();void load();}}else if(returnToNotifications){d.close();d.remove();returnToNotifications();}};
+ q('back').onclick=()=>{if(stack.length){if(!busy){view=stack.pop();q('content').replaceChildren();void load();}}else if(returnToPrevious){d.close();d.remove();returnToPrevious();}};
  q('content').onclick=e=>{
   if(busy||!member||!current())return;
   const list=e.target.closest('[data-mp-list]'),person=e.target.closest('[data-mp-user]'),follow=e.target.closest('[data-mp-follow]');
@@ -483,7 +487,18 @@ function openMemberProfile(target,returnToNotifications=null){
  };
  d.showModal();void load();
 }
-document.addEventListener('click',e=>{const b=e.target.closest?.('[data-member-profile]');if(b)openMemberProfile(b.dataset.memberProfile);});
+document.addEventListener('click',e=>{
+ const b=e.target.closest?.('[data-member-profile]');if(!b||b.disabled)return;
+ const parent=b.closest('dialog');
+ if(parent?.id==='umapi-fan-comments'){
+  const postId=parent.dataset.postId;
+  parent.close();parent.remove();openMemberProfile(b.dataset.memberProfile,()=>openFanComments(postId));return;
+ }
+ if(parent?.id==='umapi-notifications'){
+  parent.close();parent.remove();openMemberProfile(b.dataset.memberProfile,()=>openNotifications());return;
+ }
+ openMemberProfile(b.dataset.memberProfile);
+});
 
 syncAccount();
 window.addEventListener('pageshow',event=>{if(event.persisted)syncAccount();});
