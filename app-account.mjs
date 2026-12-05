@@ -165,20 +165,21 @@ function mountReels(app){
  previous?.dispose();activeReels=null;if(!root)return;
  const account=window.umapiAccount,slides=Array.from(root.querySelectorAll('[data-reel-id]')),cache=new Map();
  if(!slides.length)return;
- let active=-1,disposed=false,muted=resume?.muted??false,userPaused=false,frame=0,tokenTask=null;const failed=new Set();
+ const player=slides[0].querySelector('video');const labels=slides.map(slide=>slide.querySelector('video').getAttribute('aria-label'));for(const slide of slides.slice(1))slide.querySelector('video').remove();
+ let active=-1,disposed=false,muted=resume?.muted??false,userPaused=false,frame=0,tokenTask=null,revision=0;const failed=new Set();
  const alive=()=>!disposed&&root.isConnected&&window.umapiAccount===account;
- const vid=i=>slides[i]?.querySelector('video');
+ const vid=()=>player;
  const el=(i,k)=>slides[i]?.querySelector('[data-reel-'+k+']');
  const setStatus=(i,message,retry=false)=>{const status=el(i,'status'),button=el(i,'retry');if(status){status.textContent=message;status.hidden=!message;}if(button)button.hidden=!retry;};
  const paint=()=>{if(active<0)return;const v=vid(active);el(active,'toggle').textContent=userPaused||v.paused?'再生':'一時停止';el(active,'sound').textContent=muted?'音声オン':'音声オフ';};
- function evict(i){const entry=cache.get(i);if(!entry)return;cache.delete(i);entry.abort.abort();if(entry.url){const v=vid(i);v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(entry.url);}}
+ function evict(i){const entry=cache.get(i);if(!entry)return;cache.delete(i);entry.abort.abort();if(entry.url){if(player.getAttribute('src')===entry.url){player.pause();player.removeAttribute('src');player.load();}URL.revokeObjectURL(entry.url);}}
  function token(){if(!tokenTask)tokenTask=obtainAccountToken().finally(()=>{tokenTask=null;});return tokenTask;}
  async function play(i){
   if(!alive()||document.hidden||active!==i||userPaused)return;
   const v=vid(i),entry=cache.get(i);if(!entry?.url)return;
-  v.muted=muted;v.playsInline=true;
-  try{await v.play();if(!alive()||active!==i||document.hidden||userPaused){v.pause();return;}setStatus(i,'');}
-  catch{if(alive()&&active===i&&!document.hidden&&!userPaused){userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
+  v.muted=muted;v.playsInline=true;const rev=revision;
+  try{await v.play();if(revision!==rev)return;if(!alive()||active!==i||document.hidden||userPaused){v.pause();return;}setStatus(i,'');}
+  catch{if(revision===rev&&alive()&&active===i&&!document.hidden&&!userPaused){userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
   paint();
  }
  function load(i){
@@ -199,24 +200,23 @@ function mountReels(app){
  }
  function select(i){
   if(!alive()||document.hidden||i===active||i<0||i>=slides.length)return;
-  if(active>=0)vid(active).pause();active=i;userPaused=false;
+  revision++;player.pause();player.removeAttribute('src');player.load();active=i;userPaused=false;player.setAttribute('aria-label',labels[i]);slides[i].prepend(player);
   for(const j of [...cache.keys()])if(j!==i&&j!==i+1)evict(j);
-  for(let j=0;j<slides.length;j++)if(j!==i)vid(j).pause();
   setStatus(i,'動画を読み込んでいます…');load(i);paint();
  }
  function nearest(){const y=root.scrollTop;return slides.reduce((best,slide,i)=>Math.abs(slide.offsetTop-slides[0].offsetTop-y)<Math.abs(slides[best].offsetTop-slides[0].offsetTop-y)?i:best,0);}
  function sync(){frame=0;if(alive()&&!document.hidden)select(nearest());}
  function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
  function move(i){if(i<0||i>=slides.length)return;root.scrollTo({top:slides[i].offsetTop-slides[0].offsetTop,behavior:'auto'});select(i);}
+ player.muted=muted;player.playsInline=true;
+ player.addEventListener('timeupdate',()=>{const i=active;if(i<0||document.hidden||!alive()||userPaused)return;if(i+1<slides.length&&Number.isFinite(player.duration)&&player.duration-player.currentTime<=6&&!navigator.connection?.saveData)load(i+1);});
+ player.addEventListener('ended',()=>{const i=active;if(i<0||!alive()||document.hidden||userPaused)return;if(i+1<slides.length)move(i+1);else{player.currentTime=0;void play(i);}});
+ player.addEventListener('play',()=>{if(active<0||document.hidden||!alive())player.pause();else{setStatus(active,'');paint();}});
+ player.addEventListener('pause',()=>{if(active>=0)paint();});
+ player.addEventListener('error',()=>{const i=active;if(i>=0&&alive()&&cache.get(i)?.url&&player.error){evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
  slides.forEach((slide,i)=>{
-  const v=vid(i);v.muted=muted;v.playsInline=true;
-  v.addEventListener('timeupdate',()=>{if(active!==i||document.hidden||!alive()||userPaused)return;if(i+1<slides.length&&Number.isFinite(v.duration)&&v.duration-v.currentTime<=6&&!navigator.connection?.saveData)load(i+1);});
-  v.addEventListener('ended',()=>{if(active!==i||!alive()||document.hidden||userPaused)return;if(i+1<slides.length)move(i+1);else{v.currentTime=0;void play(i);}});
-  v.addEventListener('play',()=>{if(active!==i||document.hidden||!alive())v.pause();else{setStatus(i,'');paint();}});
-  v.addEventListener('pause',()=>{if(active===i)paint();});
-  v.addEventListener('error',()=>{if(active===i&&alive()&&cache.get(i)?.url){evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
-  el(i,'toggle').onclick=()=>{if(active!==i)return;if(userPaused||v.paused){userPaused=false;if(!cache.has(i))load(i);else void play(i);}else{userPaused=true;v.pause();}paint();};
-  el(i,'sound').onclick=()=>{if(active!==i)return;muted=!muted;v.muted=muted;if(!userPaused)void play(i);paint();};
+  el(i,'toggle').onclick=()=>{if(active!==i)return;if(userPaused||player.paused){userPaused=false;if(!cache.has(i))load(i);else void play(i);}else{userPaused=true;player.pause();}paint();};
+  el(i,'sound').onclick=()=>{if(active!==i)return;muted=!muted;player.muted=muted;if(!userPaused)void play(i);paint();};
   el(i,'retry').onclick=()=>{if(active!==i)return;evict(i);failed.delete(i);userPaused=false;load(i);};
  });
  root.addEventListener('scroll',schedule,{passive:true});
@@ -224,7 +224,7 @@ function mountReels(app){
  function visibility(){if(document.hidden){for(const i of [...cache.keys()])if(!cache.get(i)?.url)evict(i);if(active>=0)vid(active).pause();}else if(alive()){const i=nearest();if(i!==active)select(i);else if(active>=0&&!userPaused)load(active);}}
  document.addEventListener('visibilitychange',visibility);
  const index=resume?slides.findIndex(s=>s.dataset.reelId===resume.id):-1;
- activeReels={account,snapshot:()=>({id:slides[active]?.dataset.reelId,muted}),dispose(){disposed=true;if(frame)cancelAnimationFrame(frame);root.removeEventListener('scroll',schedule);document.removeEventListener('visibilitychange',visibility);for(const j of [...cache.keys()])evict(j);for(let j=0;j<slides.length;j++)vid(j).pause();}};
+ activeReels={account,snapshot:()=>({id:slides[active]?.dataset.reelId,muted}),dispose(){disposed=true;if(frame)cancelAnimationFrame(frame);root.removeEventListener('scroll',schedule);document.removeEventListener('visibilitychange',visibility);for(const j of [...cache.keys()])evict(j);player.pause();}};
  requestAnimationFrame(()=>{if(alive()){root.style.height=app.clientHeight+'px';move(Math.max(index,0));}});
 }
 window.umapiOpenStory=async function(horse){
