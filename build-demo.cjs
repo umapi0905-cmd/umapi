@@ -19,6 +19,23 @@ if(original.split(auto).length!==3)throw Error('Unexpected automatic favorite ac
 original=original.split(auto).join('/* demo support does not change saved favorites */');
 
 replaceOnce("${S.posts.slice(0,2).map(post).join('')}", "${window.umapiFanFeed?.() || ''}<div class=\"sec\"><h3>馬の日常（サンプル）</h3></div>${S.posts.slice(0,2).map(post).join('')}");
+// Reuse real fan posts in the horse profile and community. Do not show fake community counts or joins.
+replaceOnce('  <div class="sec" style="padding-bottom:24px"><h3>最近の投稿</h3></div>', '  <div class="sec" style="padding-bottom:0"><button type="button" class="btn soft block" data-act="communityForHorse" data-arg="\${h.id}">\${esc(h.name)}のファンコミュニティを見る</button></div>\n  \${window.umapiFanFeed?.(h.id) || \'<p class="mute">読み込み中…</p>\'}\n  <div class="sec" style="padding-bottom:24px"><h3>馬の日常（サンプル）</h3></div>'.replaceAll('\\$','$'));
+const communityStart=original.indexOf('function viewCommunity(){');
+const communityEnd=original.indexOf('function viewDM(){',communityStart);
+if(communityStart<0||communityEnd<0||!original.slice(communityStart,communityEnd).includes('communityCompose'))throw Error('Community anchor missing');
+original=original.slice(0,communityStart)+[
+ 'function viewCommunity(){',
+ ' const hid=S.communityHorse||window.umapiAccount?.favorites?.[0]||"solaris", h=H(hid);',
+ ' return \x60<div class="community-top"><div><span class="eyebrow">UMAPI COMMUNITY</span><h1 class="page">ファンコミュニティ</h1></div></div>',
+ ' <p class="lead">同じ馬を推している仲間と、好きなところを語り合おう。</p>',
+ ' <div class="community-horse-strip">\${S.horses.map(x=>\x60<button class="community-horse \${x.id===hid?"active":""}" data-act="communityHorse" data-arg="\${x.id}">\${avatar(x,"",34)}<span>\${esc(x.name)}</span></button>\x60).join("")}</div>',
+ ' <section class="community-cover"><div class="community-cover-head">\${avatar(h,"",48)}<div class="grow"><b>\${esc(h.name)} ファンコミュニティ</b><small>ログイン済み会員向け</small></div><button class="btn soft sm" data-act="horse" data-arg="\${hid}">プロフィール</button></div><p>大好きな\${esc(h.name)}について、みんなで話そう。</p></section>',
+ ' \${window.umapiFanFeed?.(hid)||"<p class=\\"mute\\">読み込み中…</p>"}\x60;',
+ '}',
+ ''
+].join('\n').replaceAll('\\$','$')+original.slice(communityEnd);
+replaceOnce("    case 'horse': S.horseId = arg;", "    case 'communityForHorse': S.communityHorse=arg; S.tab='community'; S.horseId=null; S.founderId=null; S.mode='fan'; S.modal=null; S.scroll['fan:community']=0; break;\n    case 'horse': S.horseId = arg;");
 const marker = 'function viewMe(){';
 if(original.split(marker).length !== 2) throw new Error('My page anchor not unique');
 const replacement = `function viewMe(){
@@ -45,7 +62,7 @@ original=original.replace(/data:(image|video)\/(jpeg|png|webp|mp4|webm);base64,(
 replaceOnce("      <button class=\"act ${liked?'liked':''}\" data-act=\"like\" data-arg=\"${p.id}\">${liked?I.heartF:I.heart}<span class=\"num\">${(S.likeCounts[p.id]||0).toLocaleString()}</span></button>\n      <button class=\"act\">${I.comment}<span>${p.id==='p3'?'48':p.id==='p1'?'96':'12'}</span></button>\n","      ${window.umapiDailyActions?.(p.id) || '<span class=\"mute\">反応を読み込み中…</span>'}\n");
 original=original.replaceAll('<img class="scene" src=','<img class="scene" loading="lazy" decoding="async" src=');
 original=original.replace('<video class="scene" autoplay muted loop playsinline','<video class="scene" preload="none" muted loop playsinline');
-replaceOnce("  app.scrollTop = S.scroll[key] || 0;", "  window.umapiObserveVideos?.(app);\n  app.scrollTop = S.scroll[key] || 0;");
+replaceOnce("  app.scrollTop = S.scroll[key] || 0;", "  window.umapiObserveVideos?.(app);\n  window.umapiLoadVisibleHorseFeed?.(app);\n  app.scrollTop = S.scroll[key] || 0;");
 replaceOnce("    root.innerHTML=body; return;", "    root.innerHTML=body; root.querySelectorAll('video.scene').forEach(v=>{v.play().catch(()=>{v.controls=true;});}); return;");
 
 const end='</body>';
