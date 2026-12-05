@@ -60,7 +60,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     FROM visible v LEFT JOIN public.umapi_demo_notification_reads nr ON nr.recipient_id=${id} AND nr.event_key=v.event_key
     LEFT JOIN marked m ON m.event_key=v.event_key
    )
-   SELECT *, (count(*) FILTER(WHERE NOT is_read) OVER())::int AS unread FROM items ORDER BY created_at DESC,event_key DESC LIMIT 50`;
+   SELECT *, (count(*) FILTER(WHERE NOT is_read) OVER())::int AS unread FROM items ORDER BY is_read ASC,created_at DESC,event_key DESC LIMIT 50`;
    return res.status(200).json({notifications:result.map(({unread,...item})=>item),unread:result[0]?.unread??0});
   }
   if(req.method==='GET'&&req.query?.notificationPost!==undefined){
