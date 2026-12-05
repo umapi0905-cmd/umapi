@@ -1,4 +1,5 @@
 const { neon } = require('@neondatabase/serverless');
+let schemaReady=null;
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method)) return res.status(405).json({error:'method'});
@@ -18,14 +19,16 @@ module.exports = async function(req,res){
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
   const id=rows[0].id;
   stage='table';
-  await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_posts (id uuid PRIMARY KEY, user_id text NOT NULL, horse_id text NOT NULL CHECK(horse_id IN ('solaris','dorado','meisa')), body text NOT NULL, photo text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reports (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE, user_id text NOT NULL, created_at timestamptz DEFAULT now(), PRIMARY KEY(post_id,user_id))`;
-  await sql`ALTER TABLE public.umapi_demo_posts ALTER COLUMN horse_id DROP NOT NULL`;
-  await sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS horse_ids text[]`;
-  await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reactions (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,kind text NOT NULL CHECK(kind IN ('like','repost')),created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(post_id,user_id,kind))`;
-  await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_comments (id uuid PRIMARY KEY,post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,body text NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500),created_at timestamptz NOT NULL DEFAULT now())`;
-  await sql`CREATE INDEX IF NOT EXISTS umapi_demo_comments_post_idx ON public.umapi_demo_post_comments(post_id,created_at)`;
-  await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_comment_reports (comment_id uuid NOT NULL REFERENCES public.umapi_demo_post_comments(id) ON DELETE CASCADE,user_id text NOT NULL,PRIMARY KEY(comment_id,user_id))`;
+  if(!schemaReady){schemaReady=sql.transaction([  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_posts (id uuid PRIMARY KEY, user_id text NOT NULL, horse_id text NOT NULL CHECK(horse_id IN ('solaris','dorado','meisa')), body text NOT NULL, photo text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now())`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reports (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE, user_id text NOT NULL, created_at timestamptz DEFAULT now(), PRIMARY KEY(post_id,user_id))`,
+  sql`ALTER TABLE public.umapi_demo_posts ALTER COLUMN horse_id DROP NOT NULL`,
+  sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS horse_ids text[]`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reactions (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,kind text NOT NULL CHECK(kind IN ('like','repost')),created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(post_id,user_id,kind))`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_comments (id uuid PRIMARY KEY,post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,body text NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500),created_at timestamptz NOT NULL DEFAULT now())`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_comments_post_idx ON public.umapi_demo_post_comments(post_id,created_at)`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_comment_reports (comment_id uuid NOT NULL REFERENCES public.umapi_demo_post_comments(id) ON DELETE CASCADE,user_id text NOT NULL,PRIMARY KEY(comment_id,user_id))`,
+sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES ('00000000-0000-4000-8000-000000000001','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000002','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000003','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000004','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000005','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000006','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000007','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000008','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000009','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000010','system:daily','meisa','','') ON CONFLICT DO NOTHING`,
+]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   stage='write';
   let createdId=null;
   if(req.method==='POST'){
@@ -37,7 +40,7 @@ module.exports = async function(req,res){
     const visible=await sql`SELECT id FROM public.umapi_demo_posts p WHERE p.id=${b.id} AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
     if(!visible.length)return res.status(404).json({error:'post'});
     if(['like','repost'].includes(b.action)){
-     if(typeof b.active!=='boolean')return res.status(400).json({error:'input'});
+     if(typeof b.active!=='boolean'||(b.action==='repost'&&b.id.startsWith('00000000-0000-4000-8000-')))return res.status(400).json({error:'input'});
      if(b.active)await sql`INSERT INTO public.umapi_demo_post_reactions(post_id,user_id,kind) VALUES(${b.id},${id},${b.action}) ON CONFLICT DO NOTHING`;
      else await sql`DELETE FROM public.umapi_demo_post_reactions WHERE post_id=${b.id} AND user_id=${id} AND kind=${b.action}`;
     }else{
@@ -71,8 +74,9 @@ module.exports = async function(req,res){
   EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='like') AS liked,
   EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='repost') AS reposted,
   latest.author AS repost_author
-  FROM public.umapi_demo_posts p LEFT JOIN LATERAL (SELECT r.created_at,COALESCE(ru.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_reactions r JOIN neon_auth."user" ru ON ru.id::text=r.user_id WHERE r.post_id=p.id AND r.kind='repost' ORDER BY r.created_at DESC,r.user_id LIMIT 1) latest ON true JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE NOT EXISTS (SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id}) ORDER BY GREATEST(p.created_at,latest.created_at) DESC,p.id DESC LIMIT 8`;
+  FROM public.umapi_demo_posts p LEFT JOIN LATERAL (SELECT r.created_at,COALESCE(ru.name,'うまぴユーザー') AS author FROM public.umapi_demo_post_reactions r JOIN neon_auth."user" ru ON ru.id::text=r.user_id WHERE r.post_id=p.id AND r.kind='repost' ORDER BY r.created_at DESC,r.user_id LIMIT 1) latest ON true JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE p.user_id<>'system:daily' AND NOT EXISTS (SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id}) ORDER BY GREATEST(p.created_at,latest.created_at) DESC,p.id DESC LIMIT 8`;
   if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
-  return res.status(200).json({posts,createdId});
+  const daily=await sql`SELECT p.id::text AS id,(SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='like') AS liked,(SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments FROM public.umapi_demo_posts p WHERE p.user_id='system:daily'`;
+  return res.status(200).json({posts,daily,createdId});
  }catch(e){console.error('posts failure',stage,e.code||'unknown');return res.status(503).json({error:'unavailable',stage,code:typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:undefined});}
 };
