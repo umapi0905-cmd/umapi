@@ -1,13 +1,18 @@
 import { createAuthClient } from '@neondatabase/auth';
 window.umapiAccount={state:'loading'};
-let client, authBase, saving=false;
-async function accountRequest(path,body){
+let client, authBase, saving=false, tokenPending=null;
+async function obtainAccountToken(){
  const session=await client.getSession();
  if(session.error||!session.data?.user?.emailVerified)throw Error('F01');
  const reply=await fetch(authBase.replace(/\/$/,'')+'/token',{credentials:'include',cache:'no-store'});
  if(!reply.ok)throw Error('F02');
  const token=(await reply.json()).token;
  if(typeof token!=='string'||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token))throw Error('F03');
+ return token;
+}
+async function accountRequest(path,body){
+ if(!tokenPending)tokenPending=obtainAccountToken().finally(()=>{tokenPending=null;});
+ const token=await tokenPending;
  const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';throw Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));}
  return response.json();
@@ -38,9 +43,15 @@ async function syncAccount(){
     if(result.error) throw new Error('session');
     const user=result.data?.user;
     window.umapiAccount=user?.emailVerified?{state:'member',user:{name:String(user.name||'')}}:{state:'guest'};
-    if(window.umapiAccount.state==='member'){try{const data=await favoritesRequest();window.umapiAccount.favorites=data.favorites;window.umapiAccount.followedAt=data.followedAt||{};}catch(e){window.umapiAccount.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。（'+(/^F(?:0[123]|[0-9]{3})(?: \/ [a-z]+)?(?: \/ [A-Z0-9]{5})?$/.test(e.message)?e.message:'F00')+'）';}}
-    if(window.umapiAccount.state==='member'){try{window.umapiAccount.profile=await profileRequest();}catch{window.umapiAccount.profileError=true;}}
-    if(window.umapiAccount.state==='member'){try{window.umapiAccount.posts=await getPosts();}catch{window.umapiAccount.postsError=true;}}
+    const a=window.umapiAccount;
+    if(typeof render==='function')render();
+    if(a.state==='member'){
+      await Promise.allSettled([
+        favoritesRequest().then(data=>{a.favorites=data.favorites;a.followedAt=data.followedAt||{};}).catch(()=>{a.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。';}),
+        profileRequest().then(data=>{a.profile=data;}).catch(()=>{a.profileError=true;}),
+        getPosts().then(data=>{a.posts=data;}).catch(()=>{a.postsError=true;})
+      ]);
+    }
   }catch{window.umapiAccount={state:'error'};}
   if(typeof render==='function')render();
 }
@@ -94,13 +105,22 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-edit-profile
 
 let postBusy=false;
 const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
-async function getPosts(body){const data=await accountRequest('/api/posts',body);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');return data.posts;}
+async function getPosts(body){const data=await accountRequest('/api/posts',body);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');window.umapiAccount.daily=Array.isArray(data.daily)?data.daily:[];return data.posts;}
 const postEscape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const horseNames={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
 const reactionIcons={like:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',comments:'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3h.5a8.5 8.5 0 0 1 8 8z"/>',repost:'<path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/>'};
 function reactionButton(p,kind,label,count,active=false){
  return '<button type="button" data-fan-post="'+kind+'" data-post-id="'+p.id+'" aria-label="'+label+'" '+(kind==='comments'?'':'aria-pressed="'+active+'"')+' style="display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 10px;border:0;background:transparent;color:'+(active?(kind==='like'?'#d84463':'#258354'):'#63716a')+';font:inherit;cursor:pointer"><svg width="22" height="22" viewBox="0 0 24 24" fill="'+(active&&kind==='like'?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+reactionIcons[kind]+'</svg><span>'+Number(count||0)+'</span></button>';
 }
+const dailyKeys=['ps1','ps2','ps3','pd1','pd2','pd3','pd4','pm1','pm2','pm3'];
+window.umapiDailyActions=function(key){
+ const i=dailyKeys.indexOf(key);if(i<0)return '';
+ const id='00000000-0000-4000-8000-'+String(i+1).padStart(12,'0');
+ const a=window.umapiAccount,p=a?.daily?.find(x=>x.id===id);
+ if(a?.state==='member'&&!p)return '<span class="mute">反応を読み込み中…</span>';
+ const row=p||{id,likes:0,comments:0,liked:false};
+ return reactionButton(row,'like',row.liked?'いいねを取り消す':'いいね',row.likes,row.liked)+reactionButton(row,'comments','コメント',row.comments);
+};
 window.umapiFanFeed=function(){
  const a=window.umapiAccount;
  let h='<section class="sec" style="padding-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">みんなの投稿</h3><button type="button" class="btn primary sm" id="umapi-compose-fan">＋ 投稿する</button></div>';
@@ -194,7 +214,7 @@ async function openFanComments(postId){
 document.addEventListener('click',async e=>{
  if(e.target.closest?.('#umapi-compose-fan'))openFanComposer();
  else if(e.target.closest?.('#umapi-refresh-posts'))await refreshPosts();
- else{const b=e.target.closest?.('[data-fan-post]');if(!b||postBusy)return;const action=b.dataset.fanPost;const p=window.umapiAccount?.posts?.find(p=>p.id===b.dataset.postId);if(!p)return;if(action==='comments'){await openFanComments(p.id);return;}if(['like','repost'].includes(action)){const active=!(action==='like'?p.liked:p.reposted);if(action==='repost'&&active&&!confirm('この投稿をタイムラインで再投稿しますか？'))return;await refreshPosts({action,id:p.id,active});return;}if(!['delete','report'].includes(action))return;if(!confirm(action==='delete'?'この投稿を削除しますか？':'この投稿を通報して非表示にしますか？'))return;const ok=await refreshPosts({action,id:b.dataset.postId});if(ok&&typeof toast==='function')toast(action==='delete'?'削除しました':'通報を受け付けました');}
+ else{const b=e.target.closest?.('[data-fan-post]');if(!b||postBusy)return;const action=b.dataset.fanPost;const a=window.umapiAccount;if(a?.state==='guest'){location.href='/account';return;}const p=[...(a?.posts||[]),...(a?.daily||[])].find(p=>p.id===b.dataset.postId);if(!p)return;if(action==='comments'){await openFanComments(p.id);return;}if(['like','repost'].includes(action)){const active=!(action==='like'?p.liked:p.reposted);if(action==='repost'&&active&&!confirm('この投稿をタイムラインで再投稿しますか？'))return;await refreshPosts({action,id:p.id,active});return;}if(!['delete','report'].includes(action))return;if(!confirm(action==='delete'?'この投稿を削除しますか？':'この投稿を通報して非表示にしますか？'))return;const ok=await refreshPosts({action,id:b.dataset.postId});if(ok&&typeof toast==='function')toast(action==='delete'?'削除しました':'通報を受け付けました');}
 });
 
 syncAccount();
