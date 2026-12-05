@@ -61,6 +61,7 @@ async function syncAccount(){
         profileRequest().then(data=>{a.profile=data;}).catch(()=>{a.profileError=true;})
       ]).then(show);
       void refreshNotifications(a,startupToken);
+      void loadManagerMedia(a,startupToken);
       await Promise.allSettled([feed,details]);
       return;
     }
@@ -121,6 +122,77 @@ const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:ima
 async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];}return data.posts;}
 const photoStyle='display:block;width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:10px';
 function managedPostLabel(p){return Object.hasOwn(horseNames,p.managed_horse)?'<span style="display:inline-block;margin-left:6px;padding:3px 7px;border-radius:8px;background:#e2eee5;color:#245f43;font-size:11px;font-weight:700">'+horseNames[p.managed_horse]+' 管理者</span>':'';}
+// Manager media lists carry metadata only. Fetch the private media on explicit playback.
+function storyActive(p,now=Date.now()){return Number.isFinite(Date.parse(p?.story_until))&&Date.parse(p.story_until)>now;}
+function managerMediaRows(a){return Array.isArray(a?.managerMedia)?a.managerMedia:[];}
+function managerStoryRows(a,horse){return managerMediaRows(a).filter(p=>p.managed_horse===horse&&storyActive(p)&&(p.has_photo||p.has_video)).sort((x,y)=>Date.parse(x.story_until)-Date.parse(y.story_until));}
+window.umapiHasStory=horse=>managerStoryRows(window.umapiAccount,horse).length>0;
+async function loadManagerMedia(a,startupToken){
+ if(a?.state!=='member'||window.umapiAccount!==a)return false;
+ if(a.managerMediaPending)return a.managerMediaPending;
+ const pending=(async()=>{try{
+  const data=await accountRequest('/api/posts?managerMedia=1',undefined,startupToken);
+  if(window.umapiAccount!==a)return false;
+  if(!Array.isArray(data.media))throw Error('media');
+  const rows=data.media.filter(p=>/^[0-9a-f-]{36}$/i.test(p.id)&&Object.hasOwn(horseNames,p.managed_horse));
+  const changed=JSON.stringify(a.managerMedia)!==JSON.stringify(rows)||a.managerMediaError;
+  a.managerMedia=rows;a.managerMediaError=false;
+  if(changed&&typeof render==='function')render();
+  return true;
+ }catch{if(window.umapiAccount===a){a.managerMediaError=true;if(typeof render==='function')render();}return false;}})();
+ a.managerMediaPending=pending;try{return await pending;}finally{if(a.managerMediaPending===pending)a.managerMediaPending=null;}
+}
+function refreshManagerMedia(){const a=window.umapiAccount;if(a?.state==='member'&&!document.hidden)void loadManagerMedia(a);}
+window.addEventListener('focus',refreshManagerMedia);setInterval(refreshManagerMedia,60000);
+window.umapiReelsView=function(){
+ const a=window.umapiAccount;
+ let h='<div class="sec" style="background:#fff"><h1 class="page">馬のリール</h1><p class="mute" style="margin:8px 0">管理者が届ける馬の日常。縦にスクロールして動画を選べます。</p>';
+ if(a?.state==='loading')return h+'<p>読み込み中…</p></div>';
+ if(a?.state!=='member')return h+'<a class="btn primary" href="/account">ログインして見る</a></div>';
+ h+='<button type="button" id="umapi-media-refresh" class="btn soft sm">更新</button></div>';
+ const rows=managerMediaRows(a).filter(p=>p.reel_at&&p.has_video).sort((x,y)=>Date.parse(y.reel_at)-Date.parse(x.reel_at));
+ if(!Array.isArray(a.managerMedia)||a.managerMediaError)return h+'<div class="sec"><p class="mute">'+(a.managerMediaError?'動画一覧を取得できませんでした。更新してください。':'読み込み中…')+'</p></div>';
+ if(!rows.length)return h+'<div class="sec"><p class="mute">まだ管理者のリール投稿はありません。</p></div>';
+ return h+'<div style="background:#111;color:#fff;padding:0 12px 12px">'+rows.map(p=>'<article style="min-height:360px;display:flex;flex-direction:column;justify-content:center;border-bottom:1px solid #ffffff33;padding:24px 4px;gap:12px"><div style="font-weight:700;font-size:14px">'+horseNames[p.managed_horse]+' ・ 管理者</div><button type="button" data-play-video="'+p.id+'" style="display:grid;place-items:center;min-height:230px;width:100%;background:#233b31;color:white;border-radius:16px;font-size:18px">▶ 動画を再生</button><p style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px">'+postEscape(p.body)+'</p><button type="button" class="btn soft sm" data-act="horse" data-arg="'+p.managed_horse+'">馬のプロフィールを見る</button></article>').join('')+'</div>';
+};
+window.umapiOpenStory=async function(horse){
+ const a=window.umapiAccount;if(!Object.hasOwn(horseNames,horse))return;
+ if(a?.state!=='member'){location.href='/account';return;}
+ if(document.getElementById('umapi-story-player'))return;
+ const d=document.createElement('dialog');d.id='umapi-story-player';d.style.cssText='position:fixed;inset:0;margin:auto;width:min(440px,calc(100% - 16px));max-height:90dvh;overflow:auto;background:#15251e;color:#fff;border:0;border-radius:18px;padding:16px;box-sizing:border-box;font:inherit';
+ d.innerHTML='<header style="display:flex;align-items:center;justify-content:space-between;gap:8px"><button type="button" id="st-horse" style="color:white;font-weight:700;text-decoration:underline">'+horseNames[horse]+'</button><button type="button" id="st-close" aria-label="閉じる" style="font-size:24px;color:white">×</button></header><p id="st-count" style="margin:10px 0;font-size:12px"></p><div id="st-media" style="min-height:160px;display:grid;align-content:center"></div><p id="st-caption" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;font-size:14px"></p><div style="display:flex;justify-content:space-between;gap:8px"><button type="button" class="btn soft" id="st-prev">前へ</button><button type="button" class="btn soft" id="st-next">次へ</button></div><p id="st-status" role="status" style="font-size:12px;margin-top:8px">読み込み中…</p>';
+ const q=id=>d.querySelector('#st-'+id);let rows=[],index=0,revision=0,abort=null,url='';
+ const current=()=>d.open&&d.isConnected&&window.umapiAccount===a;
+ function clear(){revision++;abort?.abort();abort=null;const v=q('media').querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}if(url){URL.revokeObjectURL(url);url='';}q('media').replaceChildren();}
+ d.addEventListener('close',()=>{clear();d.remove();},{once:true});q('close').onclick=()=>d.close();
+ q('horse').onclick=()=>{d.close();const b=document.createElement('button');b.dataset.act='horse';b.dataset.arg=horse;document.body.append(b);b.click();b.remove();};
+ async function show(){
+  clear();if(!current())return;
+  const row=rows[index];const rev=revision;
+  q('prev').disabled=index<=0;q('next').disabled=!row;q('next').textContent=index>=rows.length-1?'閉じる':'次へ';
+  if(!row||!storyActive(row)){q('count').textContent='';q('caption').textContent='';q('status').textContent=a.managerMediaError?'取得できませんでした。再度開いてください。':'公開中のストーリーはありません。';return;}
+  q('count').textContent=(index+1)+' / '+rows.length+' ・ 24時間限定';q('caption').textContent=row.body||'';q('status').textContent='読み込み中…';
+  try{
+   if(row.has_video){
+    q('media').innerHTML='<button type="button" id="st-play" style="min-height:220px;background:#263d32;color:white;border-radius:12px;font:inherit">▶ 動画を再生</button>';
+    q('status').textContent='タップすると動画を読み込みます。';
+    q('play').onclick=async()=>{q('play').disabled=true;q('status').textContent='動画を読み込み中…';abort=new AbortController();const signal=abort.signal;
+     try{const token=await obtainAccountToken();if(signal.aborted)return;const reply=await fetch('/api/posts?video='+encodeURIComponent(row.id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal});if(!reply.ok||!reply.headers.get('content-type')?.startsWith('video/mp4'))throw Error('video');const file=await reply.blob();if(!current()||revision!==rev||signal.aborted)return;if(!file.size||file.size>30000000||!storyActive(row))throw Error('video');url=URL.createObjectURL(file);const v=document.createElement('video');v.controls=true;v.playsInline=true;v.preload='none';v.style.cssText='width:100%;max-height:65dvh;border-radius:12px;background:#111';v.src=url;q('media').replaceChildren(v);q('status').textContent='再生ボタンを押してください。';v.addEventListener('play',()=>q('status').textContent='',{once:true});v.addEventListener('error',()=>q('status').textContent='動画を再生できません。',{once:true});}
+     catch{if(current()&&revision===rev&&!signal.aborted){q('status').textContent='再生できませんでした。再試行してください。';const b=q('play');if(b)b.disabled=false;}}
+    };
+   }else{
+    const data=await accountRequest('/api/posts',{action:'photos',ids:[row.id]});if(!current()||revision!==rev)return;
+    const photo=data.photos?.find(p=>p.id===row.id);if(!postPhotos(photo).length||!storyActive(row))throw Error('photo');
+    q('media').innerHTML=photoGallery(photo);q('status').textContent='';
+   }
+  }catch{if(current()&&revision===rev)q('status').textContent='ストーリーを読み込めませんでした。';}
+ }
+ q('prev').onclick=()=>{if(index>0){index--;void show();}};
+ q('next').onclick=()=>{if(index<rows.length-1){index++;void show();}else d.close();};
+ q('prev').disabled=q('next').disabled=true;document.body.append(d);d.showModal();
+ await loadManagerMedia(a);if(!current())return;rows=managerStoryRows(a,horse);void show();
+};
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-media-refresh'))refreshManagerMedia();});
 function videoButton(p){return p.has_video&&/^[0-9a-f-]{36}$/i.test(p.id)?'<button type="button" data-play-video="'+p.id+'" style="width:100%;min-height:96px;margin-top:10px;border-radius:12px;background:#193c30;color:#fff;font:inherit">▶ 動画を再生する</button>':'';}
 async function openPostVideo(postId){
  const a=window.umapiAccount;if(a?.state!=='member'||document.getElementById('umapi-video-player'))return;
@@ -251,7 +323,7 @@ async function refreshPosts(body){
  if(postBusy||pendingLikes.size){if(typeof toast==='function')toast('いいね・投稿を保存中です。少し待ってからお試しください。');return false;}
  const a=window.umapiAccount;if(a.state!=='member')return false;
  postBusy=true;
- try{let posts=await getPosts(body,true);if(body?.action==='create'){posts=await getPosts(undefined,true);if(!posts.some(p=>p.id===body.id&&p.mine))throw Error('保存後の取得確認');}if(window.umapiAccount!==a)return false;a.posts=posts;a.postsError=false;a.horseFeeds=Object.create(null);void loadFeedPhotos(a,posts);return true;}
+ try{let posts=await getPosts(body,true);if(body?.action==='create'){posts=await getPosts(undefined,true);if(!posts.some(p=>p.id===body.id&&p.mine))throw Error('保存後の取得確認');}if(window.umapiAccount!==a)return false;a.posts=posts;a.postsError=false;a.horseFeeds=Object.create(null);void loadFeedPhotos(a,posts);if(body?.action==='create'||body?.action==='delete'||body?.action==='report')void loadManagerMedia(a);return true;}
  catch(e){a.postError=e.message;if(typeof toast==='function')toast('投稿を処理できませんでした。通信状況を確認してください。');return false;}
  finally{postBusy=false;if(typeof render==='function')render();}
 }
@@ -387,6 +459,10 @@ window.umapiManagerEntry=function(){
  const a=window.umapiAccount;if(a?.state!=='member'||!a.managerHorses?.length)return '';
  return '<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button></div>';
 };
+function managerPublishButtons(p){
+ const button=(kind,active,label)=>'<button type="button" class="btn soft sm" data-publish-kind="'+kind+'" data-publish-id="'+p.id+'" data-publish-active="'+String(!active)+'" style="margin:6px 5px 0 0">'+label+'</button>';
+ return '<div>'+(p.has_video?button('reel',!!p.reel_at,p.reel_at?'リールから外す':'リールに掲載'):'')+((p.has_video||p.has_photo)?button('story',storyActive(p),storyActive(p)?'ストーリーから外す':'ストーリーに掲載（24h）'):'')+'</div>';
+}
 async function openManagerPanel(){
  const a=window.umapiAccount;if(a?.state!=='member'||!a.managerHorses?.length||document.getElementById('umapi-manager-panel'))return;
  const d=document.createElement('dialog');d.id='umapi-manager-panel';
@@ -404,14 +480,23 @@ async function openManagerPanel(){
    if(!Array.isArray(data.posts)||!Array.isArray(data.managerHorses))throw Error('manager');
    a.managerHorses=data.managerHorses.filter(h=>Object.hasOwn(horseNames,h));a.videoEnabled=data.videoEnabled===true;
    q('horses').innerHTML=a.managerHorses.map(h=>'<div style="border:1px solid #dfe8e1;border-radius:12px;padding:12px;margin-bottom:8px"><b>'+horseNames[h]+'</b><button type="button" class="btn primary" data-manager-compose="'+h+'" style="width:100%;margin-top:8px">＋ 管理者として投稿</button></div>').join('');
-   q('posts').innerHTML=data.posts.filter(p=>/^[0-9a-f-]{36}$/i.test(p.id)&&a.managerHorses.includes(p.managed_horse)).map(p=>'<div style="border-bottom:1px solid #e5e9e6;padding:12px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+horseNames[p.managed_horse]+'</b><button type="button" class="btn soft sm" data-manager-delete="'+p.id+'">削除</button></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px">'+postEscape(p.body||'')+'</p><small class="mute">'+(p.has_video?'動画 ・ ':p.has_photo?'写真 ・ ':'')+postEscape(noticeDate(p.created_at))+'</small>'+videoButton(p)+'</div>').join('');
+   q('posts').innerHTML=data.posts.filter(p=>/^[0-9a-f-]{36}$/i.test(p.id)&&a.managerHorses.includes(p.managed_horse)).map(p=>'<div style="border-bottom:1px solid #e5e9e6;padding:12px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>'+horseNames[p.managed_horse]+'</b><button type="button" class="btn soft sm" data-manager-delete="'+p.id+'">削除</button></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px">'+postEscape(p.body||'')+'</p><small class="mute">'+(p.has_video?'動画 ・ ':p.has_photo?'写真 ・ ':'')+postEscape(noticeDate(p.created_at))+'</small>'+videoButton(p)+managerPublishButtons(p)+'</div>').join('');
    q('status').textContent=data.posts.length?'最新'+data.posts.length+'件':'まだ管理者投稿はありません。';
   }catch{if(current()){q('status').textContent='管理情報を取得できませんでした。権限または通信状況をご確認ください。';q('horses').replaceChildren();q('posts').replaceChildren();}}
   finally{busy=false;if(current())q('refresh').disabled=false;}
  }
  q('refresh').onclick=load;
  q('horses').onclick=e=>{const b=e.target.closest('[data-manager-compose]');if(!b||busy||!a.managerHorses.includes(b.dataset.managerCompose))return;close();openFanComposer(b.dataset.managerCompose,true);};
- q('posts').onclick=async e=>{const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
+ q('posts').onclick=async e=>{
+ const publish=e.target.closest('[data-publish-kind]');
+ if(publish){
+  if(busy)return;busy=true;publish.disabled=true;
+  try{const data=await accountRequest('/api/posts',{action:'publishMedia',id:publish.dataset.publishId,kind:publish.dataset.publishKind,active:publish.dataset.publishActive==='true'});if(data.post?.id!==publish.dataset.publishId)throw Error('publish');if(a.managerMediaPending)await a.managerMediaPending;void loadManagerMedia(a);if(typeof toast==='function')toast(publish.dataset.publishActive==='true'?'掲載しました':'掲載を終了しました');}
+  catch{if(current())q('status').textContent='掲載設定を保存できませんでした。';}
+  finally{busy=false;if(current())await load();}
+  return;
+ }
+ const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
  document.body.append(d);d.showModal();void load();
 }
 document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();});

@@ -39,6 +39,8 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS extra_photos text[] NOT NULL DEFAULT ARRAY[]::text[]`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_path text NOT NULL DEFAULT ''`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS managed_horse text`,
+  sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS reel_at timestamptz`,
+  sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS story_until timestamptz`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_video_slots (post_id uuid PRIMARY KEY,user_id text NOT NULL,slot int UNIQUE NOT NULL CHECK(slot BETWEEN 1 AND 20),owner_slot int NOT NULL CHECK(owner_slot BETWEEN 1 AND 3),pathname text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','published','discarded')),UNIQUE(user_id,owner_slot))`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS managed_horse text`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reactions (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,kind text NOT NULL CHECK(kind IN ('like','repost')),created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(post_id,user_id,kind))`,
@@ -52,10 +54,23 @@ module.exports = async function(req,res){
 sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES ('00000000-0000-4000-8000-000000000001','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000002','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000003','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000004','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000005','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000006','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000007','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000008','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000009','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000010','system:daily','meisa','','') ON CONFLICT DO NOTHING`,
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   stage='write';
+  // Publication reuses the existing post and its private media; no duplicate upload.
+  if(req.method==='GET'&&req.query?.managerMedia==='1'){
+   const media=await sql`SELECT p.id::text AS id,p.managed_horse,p.body,p.created_at,p.reel_at,p.story_until,(p.video_path<>'') AS has_video,(p.photo<>'') AS has_photo FROM public.umapi_demo_posts p WHERE p.managed_horse IN ('solaris','dorado','meisa') AND (p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id}) ORDER BY GREATEST(p.reel_at,p.story_until-interval '24 hours') DESC,p.id DESC LIMIT 150`;
+   return res.status(200).json({media,serverTime:new Date().toISOString()});
+  }
+  if(req.method==='POST'&&req.body?.action==='publishMedia'){
+   const b=req.body;
+   if(!uuid(b.id)||!['reel','story'].includes(b.kind)||typeof b.active!=='boolean')return res.status(400).json({error:'input'});
+   if(!managerHorses.length)return res.status(403).json({error:'manager_required'});
+   const grants=JSON.stringify(managerHorses);
+   const updated=b.kind==='reel'?await sql`UPDATE public.umapi_demo_posts SET reel_at=CASE WHEN ${b.active} THEN COALESCE(reel_at,now()) ELSE NULL END WHERE id=${b.id} AND user_id=${id} AND managed_horse IN (SELECT jsonb_array_elements_text(${grants}::jsonb)) AND video_path<>'' RETURNING id::text AS id,reel_at,story_until`:await sql`UPDATE public.umapi_demo_posts SET story_until=CASE WHEN ${b.active} THEN now()+interval '24 hours' ELSE NULL END WHERE id=${b.id} AND user_id=${id} AND managed_horse IN (SELECT jsonb_array_elements_text(${grants}::jsonb)) AND (photo<>'' OR video_path<>'') RETURNING id::text AS id,reel_at,story_until`;
+   return updated.length?res.status(200).json({post:updated[0]}):res.status(404).json({error:'post'});
+  }
   // Manager access is granted only by the server-side verified account allowlist.
   if(req.method==='GET'&&req.query?.managerPosts==='1'){
    if(!managerHorses.length)return res.status(403).json({error:'manager_required'});
-   const posts=await sql`SELECT id::text AS id,managed_horse,body,created_at,(video_path<>'') AS has_video,(photo<>'') AS has_photo FROM public.umapi_demo_posts WHERE user_id=${id} AND managed_horse IN (SELECT jsonb_array_elements_text(${JSON.stringify(managerHorses)}::jsonb)) ORDER BY created_at DESC LIMIT 50`;
+   const posts=await sql`SELECT id::text AS id,managed_horse,body,created_at,reel_at,story_until,(video_path<>'') AS has_video,(photo<>'') AS has_photo FROM public.umapi_demo_posts WHERE user_id=${id} AND managed_horse IN (SELECT jsonb_array_elements_text(${JSON.stringify(managerHorses)}::jsonb)) ORDER BY created_at DESC LIMIT 50`;
    return res.status(200).json({posts,managerHorses,videoEnabled:videoEnabled()});
   }
   // Video storage is private, and only enabled on the demo branch.

@@ -49,6 +49,10 @@ const replacement = `function viewMe(){
 function viewMeLegacy(){`;
 original=original.replace(marker,replacement);
 
+// Route the existing story strip and Reels tab to authenticated manager media.
+replaceOnce("const live = S.posts.some(p=>p.h===h.id && p.live);", "const live = !!window.umapiHasStory?.(h.id);");
+replaceOnce("function viewReels(){", "function viewReels(){\n  if(window.umapiReelsView)return window.umapiReelsView();\n  return '<div class=\"sec\"><p>読み込み中…</p></div>';\n}\nfunction viewReelsLegacy(){");
+replaceOnce("    case 'story': S.modal = {t:'story',h:arg,i:0}; break;", "    case 'story': if(window.umapiOpenStory)void window.umapiOpenStory(arg); return;");
 // Externalize embedded media at build time; original source remains intact.
 const crypto=require('node:crypto');
 const generated=path.join(out,'embedded');
