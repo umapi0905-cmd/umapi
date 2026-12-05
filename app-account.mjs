@@ -117,7 +117,7 @@ window.umapiDailyActions=function(key){
  const i=dailyKeys.indexOf(key);if(i<0)return '';
  const id='00000000-0000-4000-8000-'+String(i+1).padStart(12,'0');
  const a=window.umapiAccount,p=a?.daily?.find(x=>x.id===id);
- if(a?.state==='member'&&!p)return '<span class="mute">反応を読み込み中…</span>';
+ if(a?.state==='member'&&!p)return '<button type="button" class="btn soft sm" data-daily-refresh>反応を更新</button>';
  const row=p||{id,likes:0,comments:0,liked:false};
  return reactionButton(row,'like',row.liked?'いいねを取り消す':'いいね',row.likes,row.liked)+reactionButton(row,'comments','コメント',row.comments);
 };
@@ -213,9 +213,18 @@ async function openFanComments(postId){
 }
 document.addEventListener('click',async e=>{
  if(e.target.closest?.('#umapi-compose-fan'))openFanComposer();
- else if(e.target.closest?.('#umapi-refresh-posts'))await refreshPosts();
+ else if(e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]'))await refreshPosts();
  else{const b=e.target.closest?.('[data-fan-post]');if(!b||postBusy)return;const action=b.dataset.fanPost;const a=window.umapiAccount;if(a?.state==='guest'){location.href='/account';return;}const p=[...(a?.posts||[]),...(a?.daily||[])].find(p=>p.id===b.dataset.postId);if(!p)return;if(action==='comments'){await openFanComments(p.id);return;}if(['like','repost'].includes(action)){const active=!(action==='like'?p.liked:p.reposted);if(action==='repost'&&active&&!confirm('この投稿をタイムラインで再投稿しますか？'))return;await refreshPosts({action,id:p.id,active});return;}if(!['delete','report'].includes(action))return;if(!confirm(action==='delete'?'この投稿を削除しますか？':'この投稿を通報して非表示にしますか？'))return;const ok=await refreshPosts({action,id:b.dataset.postId});if(ok&&typeof toast==='function')toast(action==='delete'?'削除しました':'通報を受け付けました');}
 });
+
+let videoObserver;
+window.umapiObserveVideos=function(root){
+ if(videoObserver)videoObserver.disconnect();
+ if(!('IntersectionObserver' in window)){root.querySelectorAll('video.scene').forEach(v=>{v.controls=true;});return;}
+ videoObserver=new IntersectionObserver(entries=>{for(const entry of entries){const v=entry.target;if(entry.isIntersecting&&entry.intersectionRatio>=0.55){v.play().catch(()=>{v.controls=true;});}else v.pause();}},{root,threshold:[0,0.55,1]});
+ root.querySelectorAll('video.scene').forEach(v=>videoObserver.observe(v));
+};
+if(document.querySelector('#app'))window.umapiObserveVideos(document.querySelector('#app'));
 
 syncAccount();
 window.addEventListener('pageshow',event=>{if(event.persisted)syncAccount();});
