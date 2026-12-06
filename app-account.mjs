@@ -263,44 +263,63 @@ function mountReels(app){
  activeReels={account,snapshot:()=>({id:slides[active]?.dataset.reelId,muted,paused:userPaused,time:player.currentTime||0,files:[...cache].filter(([i,x])=>x.file&&Date.now()-x.loadedAt<REUSE_MS).map(([i,x])=>({id:slides[i].dataset.reelId,file:x.file,loadedAt:x.loadedAt}))}),pauseForDialog(){if(active<0)return;userPaused=true;player.pause();paint();},dispose(){disposed=true;if(frame)cancelAnimationFrame(frame);root.removeEventListener('scroll',schedule);document.removeEventListener('visibilitychange',visibility);for(const j of [...cache.keys()])evict(j);player.pause();}};
  requestAnimationFrame(()=>{if(alive()){root.style.height=app.clientHeight+'px';move(Math.max(index,0));}});
 }
+function storySequence(a,horse){
+ const order=Object.keys(horseNames),start=order.indexOf(horse);
+ return [...order.slice(start),...order.slice(0,start)].flatMap(h=>managerStoryRows(a,h));
+}
+function storySwipeDirection(dx,dy){return Math.abs(dx)>=36&&Math.abs(dx)>Math.abs(dy)*1.25?(dx<0?1:-1):0;}
 window.umapiOpenStory=async function(horse,targetId){
  const a=window.umapiAccount;if(!Object.hasOwn(horseNames,horse))return;
  if(a?.state!=='member'){location.href='/account';return;}
  if(document.getElementById('umapi-story-player'))return;
- const d=document.createElement('dialog');d.id='umapi-story-player';d.style.cssText='position:fixed;inset:0;margin:auto;width:min(440px,calc(100% - 16px));max-height:90dvh;overflow:auto;background:#15251e;color:#fff;border:0;border-radius:18px;padding:16px;box-sizing:border-box;font:inherit';
- d.innerHTML='<header style="display:flex;align-items:center;justify-content:space-between;gap:8px"><button type="button" id="st-horse" style="color:white;font-weight:700;text-decoration:underline">'+horseNames[horse]+'</button><button type="button" id="st-close" aria-label="閉じる" style="font-size:24px;color:white">×</button></header><p id="st-count" style="margin:10px 0;font-size:12px"></p><div id="st-media" style="min-height:160px;display:grid;align-content:center;touch-action:pan-y"></div><p id="st-caption" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;font-size:14px"></p><div id="st-reactions" style="display:flex;justify-content:center;gap:20px"></div><p style="font-size:12px;opacity:.85;text-align:center">左右にスワイプして切り替え</p><div style="display:flex;justify-content:space-between;gap:8px"><button type="button" class="btn soft" id="st-prev">前へ</button><button type="button" class="btn soft" id="st-next">次へ</button></div><p id="st-status" role="status" style="font-size:12px;margin-top:8px">読み込み中…</p>';
- const q=id=>d.querySelector('#st-'+id);let rows=[],index=0,revision=0,abort=null,url='';
+ const d=document.createElement('dialog');d.id='umapi-story-player';d.style.cssText='position:fixed;inset:0;margin:auto;width:min(480px,100%);height:100dvh;max-width:100%;max-height:100dvh;overflow:hidden;background:#101714;color:#fff;border:0;border-radius:0;padding:0;box-sizing:border-box;font:inherit';
+ d.innerHTML='<style>#umapi-story-player[open]{display:flex;flex-direction:column}#umapi-story-player button{font:inherit;cursor:pointer;color:#fff}#umapi-story-player button:disabled{opacity:.3;cursor:default}#umapi-story-player .st-nav{position:absolute;top:50%;transform:translateY(-50%);border:1px solid #ffffff50;border-radius:50%;background:#0008;width:44px;height:44px;display:grid;place-items:center;font-size:28px;z-index:2;touch-action:manipulation}#st-media img,#st-media video{width:100%;height:100%;max-height:100%;object-fit:contain;pointer-events:none;user-select:none;-webkit-user-drag:none}#st-media{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;pointer-events:none}#st-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:#080b09;touch-action:pan-y;user-select:none;-webkit-user-select:none}#st-bars span{height:3px;background:#ffffff45;border-radius:4px;flex:1}#st-bars span[data-current]{background:#fff}#st-caption{max-height:4em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#umapi-story-player [hidden]{display:none!important}</style><header style="padding: max(12px,env(safe-area-inset-top)) 14px 10px"><div id="st-bars" style="display:flex;gap:4px;margin-bottom:12px"></div><div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><button type="button" id="st-horse" style="background:transparent;border:0;font-weight:700;text-decoration:underline;min-height:44px"></button><span id="st-count" style="font-size:12px;opacity:.85"></span><button type="button" id="st-close" aria-label="閉じる" style="background:transparent;border:0;font-size:28px;min-width:44px;min-height:44px">×</button></div></header><div id="st-stage" aria-label="写真・動画を左右にスワイプ"><div id="st-media"></div><button type="button" id="st-prev" class="st-nav" style="left:8px" aria-label="前のストーリー">‹</button><button type="button" id="st-next" class="st-nav" style="right:8px" aria-label="次のストーリー">›</button><div id="st-status" role="status" style="position:absolute;bottom:12px;left:58px;right:58px;text-align:center;font-size:12px;background:#0008;border-radius:8px;padding:5px;pointer-events:none"></div></div><footer style="padding:10px 14px max(14px,env(safe-area-inset-bottom))"><div id="st-caption" style="font-size:14px;margin:0 0 6px"></div><div id="st-photos" style="display:flex;justify-content:center;gap:8px"></div><div id="st-controls" hidden style="display:flex;justify-content:center;gap:10px;margin:6px 0"><button type="button" id="st-play" class="btn soft" style="color:#193c30">再生</button><button type="button" id="st-sound" class="btn soft" style="color:#193c30">音声オフ</button></div><div id="st-reactions" style="display:flex;justify-content:center;gap:20px"></div><p id="st-hint" style="font-size:12px;opacity:.9;text-align:center;margin:8px 0 2px">右にスワイプ：前へ　｜　左にスワイプ：次へ</p><button type="button" id="st-post" hidden class="btn soft sm" style="width:100%;margin-top:6px;color:#193c30">＋ ストーリーを投稿</button></footer>';
+ const q=id=>d.querySelector('#st-'+id);let rows=[],index=0,revision=0,abort=null,muted=false,gesture=null,suppressClickUntil=0;
  const current=()=>d.open&&d.isConnected&&window.umapiAccount===a;
- function clear(){revision++;abort?.abort();abort=null;const v=q('media').querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}if(url){URL.revokeObjectURL(url);url='';}q('media').replaceChildren();}
+ const horseNow=()=>rows[index]?.managed_horse||horse;
+ const status=message=>{q('status').textContent=message;q('status').hidden=!message;};
+ function clear(){revision++;abort?.abort();abort=null;const v=q('media').querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}q('media').replaceChildren();q('photos').replaceChildren();q('controls').hidden=true;}
  d.addEventListener('close',()=>{clear();d.remove();},{once:true});q('close').onclick=()=>d.close();
- q('horse').onclick=()=>{d.close();const b=document.createElement('button');b.dataset.act='horse';b.dataset.arg=horse;document.body.append(b);b.click();b.remove();};
+ q('horse').onclick=()=>{const h=horseNow();d.close();const b=document.createElement('button');b.dataset.act='horse';b.dataset.arg=h;document.body.append(b);b.click();b.remove();};
+ q('post').onclick=()=>{const h=horseNow();d.close();openFanComposer(h,true,'story');};
+ function go(step){if(!current()||index+step<0||index+step>=rows.length)return false;index+=step;void show();return true;}
  async function show(){
   clear();if(!current())return;
-  const row=rows[index];const rev=revision;
-  q('prev').disabled=index<=0;q('next').disabled=!row;q('next').textContent=index>=rows.length-1?'閉じる':'次へ';q('reactions').replaceChildren();
-  if(!row||!storyActive(row)){q('count').textContent='';q('caption').textContent='';q('status').textContent=a.managerMediaError?'取得できませんでした。再度開いてください。':'公開中のストーリーはありません。';return;}
-  q('reactions').innerHTML=reactionButton(row,'like','いいね',row.likes,row.liked)+reactionButton(row,'comments','コメント',row.comments);paintReaction(row,'like');q('count').textContent=(index+1)+' / '+rows.length+' ・ 24時間限定';q('caption').textContent=row.body||'';q('status').textContent='読み込み中…';
+  const row=rows[index],rev=revision,h=horseNow(),live=()=>current()&&revision===rev&&storyActive(row);
+  q('horse').textContent=horseNames[h];q('post').hidden=!a.managerHorses?.includes(h);
+  q('prev').disabled=index<=0;q('next').disabled=index>=rows.length-1;q('reactions').replaceChildren();
+  const group=rows.filter(p=>p.managed_horse===h),at=group.findIndex(p=>p.id===row?.id);q('bars').innerHTML=group.map((_,i)=>'<span '+(i===at?'data-current':'')+'></span>').join('');
+  q('count').textContent=row?(index+1)+' / '+rows.length:'';q('hint').textContent=rows.length<=1?'公開中のストーリーはこの1件のみです':index===0?'← 左にスワイプで次へ':index===rows.length-1?'右にスワイプで前へ →':'右にスワイプ：前へ　｜　左にスワイプ：次へ';
+  if(!row||!storyActive(row)){q('caption').textContent='';status(a.managerMediaError?'取得できませんでした。再度開いてください。':'公開中のストーリーはありません。');return;}
+  q('reactions').innerHTML=reactionButton(row,'like','いいね',row.likes,row.liked)+reactionButton(row,'comments','コメント',row.comments);paintReaction(row,'like');q('caption').textContent=row.body||'';status('読み込み中…');
   try{
    if(row.has_video){
-    q('media').innerHTML='<button type="button" id="st-play" style="min-height:220px;background:#263d32;color:white;border-radius:12px;font:inherit">▶ 動画を再生</button>';
-    q('status').textContent='タップすると動画を読み込みます。';
-    q('play').onclick=async()=>{q('play').disabled=true;q('status').textContent='動画を読み込み中…';abort=new AbortController();const signal=abort.signal;
-     const v=document.createElement('video');v.controls=true;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='auto';v.style.cssText='width:100%;max-height:65dvh;border-radius:12px;background:#111';q('media').replaceChildren(v);
-     await attachDialogVideo(v,row.id,a,signal,()=>current()&&revision===rev&&storyActive(row),message=>{if(current()&&revision===rev)q('status').textContent=message;},()=>!document.querySelector('dialog[open]:not(#umapi-story-player)'));
-    };
+    abort=new AbortController();const signal=abort.signal;
+    const v=document.createElement('video');v.controls=false;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='auto';v.muted=muted;v.setAttribute('aria-label',horseNames[h]+'のストーリー動画');q('media').append(v);q('controls').hidden=false;
+    const paint=()=>{if(live()){q('play').textContent=v.paused?'再生':'一時停止';q('sound').textContent=v.muted?'音声オン':'音声オフ';}};
+    q('play').onclick=()=>{if(!live())return;if(v.paused)v.play().catch(()=>status('再生できません。もう一度お試しください。'));else v.pause();paint();};
+    q('sound').onclick=()=>{if(!live())return;muted=!v.muted;v.muted=muted;paint();};
+    v.addEventListener('play',paint);v.addEventListener('pause',paint);paint();
+    await attachDialogVideo(v,row.id,a,signal,live,message=>{if(live())status(message);},()=>!document.querySelector('dialog[open]:not(#umapi-story-player)'));
    }else{
-    const data=await accountRequest('/api/posts',{action:'photos',ids:[row.id]});if(!current()||revision!==rev)return;
-    const photo=data.photos?.find(p=>p.id===row.id);if(!postPhotos(photo).length||!storyActive(row))throw Error('photo');
-    q('media').innerHTML=photoGallery(photo);q('status').textContent='';
+    const data=await accountRequest('/api/posts',{action:'photos',ids:[row.id]});if(!live())return;
+    const images=postPhotos(data.photos?.find(p=>p.id===row.id));if(!images.length)throw Error('photo');
+    const img=document.createElement('img');img.alt=horseNames[h]+'のストーリー写真';img.src=images[0];img.draggable=false;q('media').append(img);
+    if(images.length>1)images.forEach((src,i)=>{const b=document.createElement('button');b.type='button';b.className='btn soft sm';b.style.color='#193c30';b.textContent='写真 '+(i+1);b.onclick=()=>{if(live())img.src=src;};q('photos').append(b);});status('');
    }
-  }catch{if(current()&&revision===rev)q('status').textContent='ストーリーを読み込めませんでした。';}
+  }catch{if(live())status('ストーリーを読み込めませんでした。');}
  }
- q('prev').onclick=()=>{if(index>0){index--;void show();}};
- q('next').onclick=()=>{if(index<rows.length-1){index++;void show();}else d.close();};
- let gesture=null;const media=q('media');media.addEventListener('touchstart',e=>{gesture=e.touches.length===1?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;},{passive:true});media.addEventListener('touchcancel',()=>{gesture=null;},{passive:true});media.addEventListener('touchend',e=>{const g=gesture;gesture=null;if(!g||e.changedTouches.length!==1)return;const dx=e.changedTouches[0].clientX-g.x,dy=e.changedTouches[0].clientY-g.y;if(Math.abs(dx)<50||Math.abs(dx)<Math.abs(dy)*1.4)return;if(dx<0&&index<rows.length-1){index++;void show();}else if(dx>0&&index>0){index--;void show();}},{passive:true});
- if(a.managerHorses?.includes(horse)){const b=document.createElement('button');b.type='button';b.className='btn soft sm';b.textContent='＋ ストーリーを投稿';b.style.cssText='width:100%;margin-top:8px';b.onclick=()=>{d.close();openFanComposer(horse,true,'story');};d.insertBefore(b,q('count'));}
+ q('prev').onclick=()=>{if(Date.now()>=suppressClickUntil)go(-1);};q('next').onclick=()=>{if(Date.now()>=suppressClickUntil)go(1);};
+ const stage=q('stage');
+ stage.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0||e.target.closest('button'))return;gesture={id:e.pointerId,x:e.clientX,y:e.clientY};try{stage.setPointerCapture(e.pointerId);}catch{}});
+ stage.addEventListener('pointercancel',()=>{gesture=null;});
+ stage.addEventListener('pointerup',e=>{const g=gesture;gesture=null;if(!g||e.pointerId!==g.id)return;const step=storySwipeDirection(e.clientX-g.x,e.clientY-g.y);if(step){suppressClickUntil=Date.now()+350;go(step);}});
+ d.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();go(e.key==='ArrowRight'?1:-1);}});
  q('prev').disabled=q('next').disabled=true;document.body.append(d);d.showModal();
- rows=managerStoryRows(a,horse);if(!rows.length||(targetId&&!rows.some(p=>p.id===targetId))){await loadManagerMedia(a);if(!current())return;rows=managerStoryRows(a,horse);}if(targetId){const at=rows.findIndex(p=>p.id===targetId);if(at<0){q('status').textContent='このストーリーは公開終了しました。';return;}index=at;}void show();
+ rows=storySequence(a,horse);if(!managerStoryRows(a,horse).length||(targetId&&!rows.some(p=>p.id===targetId))){await loadManagerMedia(a);if(!current())return;rows=storySequence(a,horse);}
+ if(targetId){const at=rows.findIndex(p=>p.id===targetId);if(at<0){status('このストーリーは公開終了しました。');return;}index=at;}
+ else if(!managerStoryRows(a,horse).length){rows=[];}
+ void show();
 };
 document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-media-refresh'))refreshManagerMedia();});
 function videoButton(p){return p.has_video&&/^[0-9a-f-]{36}$/i.test(p.id)?'<button type="button" data-play-video="'+p.id+'" style="width:100%;min-height:96px;margin-top:10px;border-radius:12px;background:#193c30;color:#fff;font:inherit">▶ 動画を再生する</button>':'';}
