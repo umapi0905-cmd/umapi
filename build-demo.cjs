@@ -49,6 +49,15 @@ const replacement = `function viewMe(){
 function viewMeLegacy(){`;
 original=original.replace(marker,replacement);
 
+// Replace the old local-only gift mutation with the sandbox Checkout flow.
+replaceOnce("case 'gift': S.modal = {t:'gift', h:arg, sel:'carrot'}; break;", "case 'gift': S.modal=null; render(); if(window.umapiOpenSupport)void window.umapiOpenSupport(arg); else toast('準備中です…'); return;");
+const giftStart=original.indexOf("    case 'sendGift': {");
+const giftEnd=original.indexOf("    case 'subscribe':",giftStart);
+if(giftStart<0||giftEnd<0||!original.slice(giftStart,giftEnd).includes('S.user.total += g.price'))throw Error('Legacy gift anchor missing');
+original=original.slice(0,giftStart)+"    case 'sendGift': S.modal=null; render(); if(window.umapiOpenSupport)void window.umapiOpenSupport(arg); return;\n"+original.slice(giftEnd);
+replaceOnce('<p class="mute">実際の支援履歴は決済機能の導入後に表示されます。</p>', '<p class="mute">テスト決済のみ。実際の支援金は発生しません。</p><button type="button" class="btn soft block" id="umapi-support-history">テスト支援履歴を見る</button>');
+replaceOnce("その他の支援・交流は試用データです。","にんじん支援はテスト決済のみ。その他の支援・交流は試用データです。");
+
 // Route the existing story strip and Reels tab to authenticated manager media.
 replaceOnce("const live = S.posts.some(p=>p.h===h.id && p.live);", "const live = !!window.umapiHasStory?.(h.id);");
 replaceOnce("function viewReels(){", "function viewReels(){\n  if(window.umapiReelsView)return window.umapiReelsView();\n  return '<div class=\"sec\"><p>読み込み中…</p></div>';\n}\nfunction viewReelsLegacy(){");
