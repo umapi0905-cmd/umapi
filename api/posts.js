@@ -58,10 +58,15 @@ function safeAudience(rows){
   const groups=rows.filter(r=>r.dimension===dimension);
   // Do not expose small cohorts or small purchaser groups. Complementary suppression
   // prevents subtraction of a single withheld purchaser group from the overall total.
-  const canShow=groups.filter(r=>Number(r.members)>=5&&Number(r.supporters)>=5);
+  const visible=groups.filter(r=>Number(r.members)>=5);
+  if(dimension!=='interests'&&groups.filter(r=>Number(r.members)>0&&Number(r.members)<5).length===1&&visible.length){
+   // Hide one additional membership cohort instead of revealing the small group's count by subtraction.
+   visible.sort((a,b)=>Number(a.members)-Number(b.members));visible.shift();
+  }
+  const canShow=visible.filter(r=>Number(r.supporters)>=5);
   const suppressed=groups.filter(r=>!canShow.includes(r)&&Number(r.supporters)>0);
   const hideAllMoney=dimension!=='interests'&&suppressed.length===1;
-  for(const r of groups){
+  for(const r of visible){
    const members=Number(r.members),supporters=Number(r.supporters),gross=Number(r.gross);
    if(![members,supporters,gross].every(Number.isSafeInteger)||members<5||supporters<0||supporters>members||gross<0)continue;
    out[dimension].push({label:String(r.label),members,supporters:!hideAllMoney&&supporters>=5?supporters:null,gross:!hideAllMoney&&supporters>=5?gross:null});
