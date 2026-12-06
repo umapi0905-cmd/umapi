@@ -230,7 +230,7 @@ function mountReels(app){
  let restore=resume?.id?resume:null;
  const vid=()=>player;
  const posterImg=i=>slides[i]?.querySelector('.reel-poster');
- function paintPoster(i){const img=posterImg(i);if(!img)return;const p=cachedVideoPoster(account,slides[i].dataset.reelId);if(p){img.src=p;img.hidden=i===active&&player.readyState>=2&&!player.paused;}else img.hidden=true;}
+ function paintPoster(i){const img=posterImg(i);if(!img)return;const p=cachedVideoPoster(account,slides[i].dataset.reelId);if(p){img.src=p;img.hidden=i===active&&player.readyState>=2&&player.getAttribute('src')===cache.get(i)?.url;}else img.hidden=true;}
  function refreshPosters(i){const indices=[i,i+1,i-1].filter(j=>j>=0&&j<slides.length);for(const j of indices)paintPoster(j);void loadVideoPosters(account,indices.map(j=>slides[j].dataset.reelId)).then(()=>{if(alive())for(const j of indices)paintPoster(j);});}
  const el=(i,k)=>slides[i]?.querySelector('[data-reel-'+k+']');
  const setStatus=(i,message,retry=false)=>{const status=el(i,'status'),button=el(i,'retry');if(status){status.textContent=message;status.hidden=!message;}if(button)button.hidden=!retry;};
