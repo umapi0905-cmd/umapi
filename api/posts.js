@@ -8,6 +8,11 @@ function assignedHorses(email){
  if(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||typeof email!=='string')return [];
  try{const config=JSON.parse(process.env.UMAPI_MANAGER_ACCOUNTS||'{}');if(!config||typeof config!=='object'||Array.isArray(config))return [];const key=email.trim().toLowerCase();const grants=Object.hasOwn(config,key)?config[key]:null;return Array.isArray(grants)?MANAGED_HORSES.filter(h=>grants.includes(h)):[];}catch{return [];}
 }
+// Separate owner permission; horse manager grants never imply owner access.
+function isPlatformOwner(email){
+ if(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||typeof email!=='string')return false;
+ try{const allowed=JSON.parse(process.env.UMAPI_OWNER_EMAILS||'[]');return Array.isArray(allowed)&&allowed.some(v=>typeof v==='string'&&v.trim().toLowerCase()===email.trim().toLowerCase());}catch{return false;}
+}
 const videoEnabled=()=>Boolean(process.env.BLOB_READ_WRITE_TOKEN)&&process.env.VERCEL_GIT_COMMIT_REF==='demo';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 function validVideo(meta,path){return meta?.pathname===path&&Number.isInteger(meta.size)&&meta.size>0&&meta.size<=VIDEO_MAX&&VIDEO_TYPES.includes(meta.contentType)&&/^https:\/\/[a-z0-9-]+\.private\.blob\.vercel-storage\.com\//i.test(meta.url);}
@@ -74,7 +79,7 @@ module.exports = async function(req,res){
   if(typeof payload.sub!=='string'||!payload.sub)return res.status(401).json({error:'auth'});
   const rows=await sql`SELECT id::text AS id,email FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
-  const id=rows[0].id,managerHorses=assignedHorses(rows[0].email);
+  const id=rows[0].id,managerHorses=assignedHorses(rows[0].email),platformOwner=isPlatformOwner(rows[0].email);
   if(req.method==='POST'&&req.body?.action==='videoSession'){
    if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
    const exp=Math.min(Date.now()+120000,Number(payload.exp)*1000);if(!Number.isSafeInteger(exp)||exp<=Date.now())return res.status(401).json({error:'auth'});
@@ -294,6 +299,20 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
+   if(b.action==='ownerDashboard'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    const [groups,metrics]=await sql.transaction([
+     sql`SELECT horse,gift_kind,count(*)::int AS orders,COALESCE(sum(quantity),0)::text AS quantity,COALESCE(sum(amount),0)::text AS gross,COALESCE(sum(round(amount::numeric*75/100)),0)::text AS horse_amount,COALESCE(sum(round(amount::numeric*36/1000)),0)::text AS fee, count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders,COALESCE(sum(quantity) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_quantity,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_gross,COALESCE(sum(round(amount::numeric*75/100)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_horse_amount,COALESCE(sum(round(amount::numeric*36/1000)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_fee FROM public.umapi_demo_support_orders WHERE status='paid' GROUP BY horse,gift_kind`,
+     sql`SELECT (SELECT count(*)::int FROM neon_auth."user" WHERE "emailVerified"=true) AS verified_members,(SELECT count(*)::int FROM public.umapi_demo_posts WHERE user_id<>'system:daily' AND created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_posts,(SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_posts WHERE user_id<>'system:daily' AND created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_posters,(SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_support_orders WHERE status='paid' AND paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_supporters`
+    ],{isolationLevel:'RepeatableRead',readOnly:true});
+    const blank=()=>({orders:0,quantity:0,gross:0,horseAmount:0,estimatedFee:0,platformGross:0,platformNet:0});
+    function rollup(key){
+     const total=blank(),horses=Object.fromEntries(MANAGED_HORSES.map(h=>[h,blank()])),gifts=Object.fromEntries(SUPPORT_KINDS.map(g=>[g,blank()]));
+     for(const row of groups){if(!Object.hasOwn(horses,row.horse)||!Object.hasOwn(gifts,row.gift_kind))throw Error('unknown_support_group');const p=key==='month'?'month_':'';const item={orders:Number(row[p+'orders']),quantity:Number(row[p+'quantity']),gross:Number(row[p+'gross']),horseAmount:Number(row[p+'horse_amount']),estimatedFee:Number(row[p+'fee'])};item.platformGross=item.gross-item.horseAmount;item.platformNet=item.platformGross-item.estimatedFee;if(!Object.values(item).every(Number.isSafeInteger))throw Error('support_total');for(const target of [total,horses[row.horse],gifts[row.gift_kind]])for(const k of Object.keys(item))target[k]+=item[k];}
+     return {total,horses,gifts};
+    }
+    return res.status(200).json({test:true,estimate:true,horseRate:75,serviceFeeRate:25,feeRate:3.6,month:rollup('month'),all:rollup('all'),metrics:metrics[0]});
+   }
    if(['supportStatus','supportCreate','supportVerify','supportHistory','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='supportStatus'){
@@ -485,6 +504,6 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   const dailyQuery=horse?Promise.resolve([]):sql`SELECT p.id::text AS id,(SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.user_id=${id} AND r.kind='like') AS liked,(SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments FROM public.umapi_demo_posts p WHERE p.user_id='system:daily'`;
   const [posts,daily]=await Promise.all([postsQuery,dailyQuery]);
   if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
-  return res.status(200).json({posts,daily,createdId,editedId,videoEnabled:videoEnabled(),managerHorses});
+  return res.status(200).json({posts,daily,createdId,editedId,videoEnabled:videoEnabled(),managerHorses,platformOwner});
  }catch(e){console.error('posts failure',stage,e.code||'unknown');if(res.headersSent){res.destroy?.();return;}return res.status(503).json({error:'unavailable',stage,code:typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:undefined});}
 };
