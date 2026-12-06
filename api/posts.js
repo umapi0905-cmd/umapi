@@ -130,6 +130,10 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_support_orders ADD COLUMN IF NOT EXISTS gift_kind text NOT NULL DEFAULT 'carrot', ADD COLUMN IF NOT EXISTS thanks_video_path text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS thanks_sent_at timestamptz`,
   sql`DO $$ DECLARE legacy record; BEGIN FOR legacy IN SELECT conname FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND contype='c' AND regexp_replace(pg_get_expr(conbin,conrelid),'[[:space:]()]','','g')='amount=quantity*300' LOOP EXECUTE format('ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT %I',legacy.conname); END LOOP; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND conname='umapi_demo_support_gift_price_check') THEN ALTER TABLE public.umapi_demo_support_orders ADD CONSTRAINT umapi_demo_support_gift_price_check CHECK ((gift_kind='carrot' AND amount=quantity*300) OR (gift_kind='basket' AND quantity=1 AND amount=3000) OR (gift_kind='bouquet' AND quantity=1 AND amount=10000)); END IF; END $$`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_user_idx ON public.umapi_demo_support_orders(user_id,created_at DESC)`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_active_days (user_id text NOT NULL,day date NOT NULL,PRIMARY KEY(user_id,day))`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_active_days_day_idx ON public.umapi_demo_active_days(day,user_id)`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_media_days (user_id text NOT NULL,day date NOT NULL,post_id uuid NOT NULL,kind text NOT NULL CHECK(kind IN ('reel','story')),horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),PRIMARY KEY(user_id,day,post_id,kind))`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_media_days_day_idx ON public.umapi_demo_media_days(day,kind,horse)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
@@ -342,6 +346,40 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     const [p]=await sql`SELECT birth_date::text AS "birthDate",gender,region,interests,source FROM public.umapi_demo_audience_profiles WHERE user_id=${id}`;
     return res.status(200).json({complete:!!p,profile:p||null});
+   }
+   if(b.action==='activityRecord'){
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    if(!Array.isArray(b.views)||b.views.length>20||!b.views.every(v=>v&&uuid(v.id)&&['reel','story'].includes(v.kind)))return res.status(400).json({error:'input'});
+    await sql.transaction([
+     sql`INSERT INTO public.umapi_demo_active_days(user_id,day) SELECT ${id},(now() AT TIME ZONE 'Asia/Tokyo')::date WHERE EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) ON CONFLICT DO NOTHING`,
+     sql`INSERT INTO public.umapi_demo_media_days(user_id,day,post_id,kind,horse)
+      SELECT ${id},(now() AT TIME ZONE 'Asia/Tokyo')::date,p.id,v.kind,p.managed_horse
+      FROM jsonb_to_recordset(${JSON.stringify(b.views)}::jsonb) AS v(id uuid,kind text) JOIN public.umapi_demo_posts p ON p.id=v.id
+      WHERE p.managed_horse IN ('solaris','dorado','meisa') AND ((v.kind='reel' AND p.reel_at IS NOT NULL AND p.video_path<>'') OR (v.kind='story' AND p.story_until>now() AND (p.photo<>'' OR p.video_path<>'')))
+      AND EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})
+      ON CONFLICT DO NOTHING`
+    ]);
+    return res.status(200).json({recorded:true});
+   }
+   if(b.action==='ownerBehavior'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    const [activity,payments,media,trend]=await sql.transaction([
+     sql`WITH clock AS (SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date AS today),firsts AS (SELECT user_id,min(day) AS first_day FROM public.umapi_demo_active_days GROUP BY user_id),cohort AS (SELECT f.user_id,f.first_day FROM firsts f CROSS JOIN clock c WHERE f.first_day BETWEEN c.today-30 AND c.today-8)
+      SELECT (SELECT min(day)::text FROM public.umapi_demo_active_days) AS tracking_start,
+       (SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_active_days WHERE day=(SELECT today FROM clock)) AS dau,
+       (SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_active_days WHERE day BETWEEN (SELECT today-6 FROM clock) AND (SELECT today FROM clock)) AS wau,
+       (SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_active_days WHERE day BETWEEN (SELECT today-29 FROM clock) AND (SELECT today FROM clock)) AS mau,
+       (SELECT count(*)::int FROM cohort) AS retention_eligible,
+       (SELECT count(*)::int FROM cohort f WHERE EXISTS(SELECT 1 FROM public.umapi_demo_active_days d WHERE d.user_id=f.user_id AND d.day=f.first_day+7)) AS retention_returned`,
+     sql`WITH paid AS (SELECT o.user_id,min(o.paid_at) AS first_paid,count(*) AS orders,count(*) FILTER(WHERE o.paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_orders FROM public.umapi_demo_support_orders o JOIN neon_auth."user" u ON u.id::text=o.user_id AND u."emailVerified"=true WHERE o.status='paid' GROUP BY o.user_id)
+      SELECT (SELECT count(*)::int FROM neon_auth."user" WHERE "emailVerified"=true) AS members,count(*)::int AS supporters,count(*) FILTER(WHERE orders>=2)::int AS repeat_supporters,count(*) FILTER(WHERE first_paid >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS first_month,count(*) FILTER(WHERE month_orders>0)::int AS month_supporters,count(*) FILTER(WHERE month_orders>0 AND orders>=2)::int AS repeat_month FROM paid`,
+     sql`SELECT kind,horse,count(*)::int AS daily_views,count(DISTINCT user_id)::int AS viewers FROM public.umapi_demo_media_days WHERE day BETWEEN (now() AT TIME ZONE 'Asia/Tokyo')::date-29 AND (now() AT TIME ZONE 'Asia/Tokyo')::date GROUP BY kind,horse ORDER BY kind,horse`,
+     sql`SELECT day::text AS day,count(*)::int AS active FROM public.umapi_demo_active_days WHERE day BETWEEN (now() AT TIME ZONE 'Asia/Tokyo')::date-13 AND (now() AT TIME ZONE 'Asia/Tokyo')::date GROUP BY day ORDER BY day`
+    ],{isolationLevel:'RepeatableRead',readOnly:true});
+    const a=activity[0],p=payments[0];
+    // These are platform-wide totals only; no individual identifiers or viewing histories.
+    const rate=(n,d)=>Number(d)>0?Math.round(Number(n)/Number(d)*1000)/10:null;
+    return res.status(200).json({test:true,activity:{...a,retention_rate:rate(a.retention_returned,a.retention_eligible)},payments:{...p,conversion_rate:rate(p.supporters,p.members),repeat_rate:rate(p.repeat_supporters,p.supporters)},media,trend});
    }
    if(b.action==='ownerAudience'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
