@@ -145,6 +145,7 @@ module.exports = async function(req,res){
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_active_days_day_idx ON public.umapi_demo_active_days(day,user_id)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_media_days (user_id text NOT NULL,day date NOT NULL,post_id uuid NOT NULL,kind text NOT NULL CHECK(kind IN ('reel','story')),horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),PRIMARY KEY(user_id,day,post_id,kind))`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_media_days_day_idx ON public.umapi_demo_media_days(day,kind,horse)`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_listing_drafts (id uuid PRIMARY KEY,horse_name text NOT NULL CHECK(char_length(horse_name) BETWEEN 1 AND 60),organization text NOT NULL CHECK(char_length(organization) BETWEEN 1 AND 100),manager_id text,notes text NOT NULL DEFAULT '' CHECK(char_length(notes)<=500),created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
@@ -373,6 +374,27 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     return res.status(200).json({recorded:true});
    }
    // Read-only member directory. Never return individual survey answers, payment history or email.
+   if(['ownerListings','ownerListingSave','ownerListingDelete'].includes(b.action)){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(b.action==='ownerListings'){
+     const drafts=await sql`SELECT d.id::text AS id,d.horse_name,d.organization,d.manager_id,d.notes,d.updated_at,CASE WHEN u."emailVerified"=true THEN COALESCE(u.name,'うまぴユーザー') ELSE NULL END AS manager_name FROM public.umapi_demo_listing_drafts d LEFT JOIN neon_auth."user" u ON u.id::text=d.manager_id ORDER BY d.updated_at DESC,d.id LIMIT 100`;
+     const members=await sql`SELECT id::text AS id,COALESCE(name,'うまぴユーザー') AS name,email FROM neon_auth."user" WHERE "emailVerified"=true`;
+     const horses=MANAGED_HORSES.map(h=>({id:h,name:SUPPORT_HORSES[h],managers:members.filter(u=>assignedHorses(u.email).includes(h)).map(u=>({id:u.id,name:u.name}))}));
+     return res.status(200).json({test:true,horses,drafts});
+    }
+    if(!uuid(b.id))return res.status(400).json({error:'input'});
+    if(b.action==='ownerListingDelete'){
+     await sql`DELETE FROM public.umapi_demo_listing_drafts WHERE id=${b.id}`;
+     return res.status(200).json({deleted:true,id:b.id});
+    }
+    const horseName=typeof b.horseName==='string'?b.horseName.trim():'',organization=typeof b.organization==='string'?b.organization.trim():'',notes=typeof b.notes==='string'?b.notes.trim():null;
+    const managerId=b.managerId===null?null:typeof b.managerId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(b.managerId)?b.managerId:undefined;
+    if(!horseName||horseName.length>60||!organization||organization.length>100||notes===null||notes.length>500||managerId===undefined)return res.status(400).json({error:'input'});
+    if(managerId){const members=await sql`SELECT id FROM neon_auth."user" WHERE id::text=${managerId} AND "emailVerified"=true LIMIT 1`;if(!members.length)return res.status(400).json({error:'manager_not_found'});}
+    const saved=await sql`INSERT INTO public.umapi_demo_listing_drafts(id,horse_name,organization,manager_id,notes) SELECT ${b.id},${horseName},${organization},${managerId},${notes} WHERE EXISTS(SELECT 1 FROM public.umapi_demo_listing_drafts WHERE id=${b.id}) OR (SELECT count(*) FROM public.umapi_demo_listing_drafts)<100 ON CONFLICT(id) DO UPDATE SET horse_name=EXCLUDED.horse_name,organization=EXCLUDED.organization,manager_id=EXCLUDED.manager_id,notes=EXCLUDED.notes,updated_at=now() RETURNING id::text AS id`;
+    if(!saved.length)return res.status(409).json({error:'draft_limit'});
+    return res.status(200).json({saved:true,id:saved[0].id});
+   }
    if(b.action==='ownerMembers'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     if(typeof b.search!=='string'||b.search.length>100||!['all','complete','incomplete'].includes(b.filter)||!Number.isSafeInteger(b.page)||b.page<1||b.page>10000)return res.status(400).json({error:'input'});
