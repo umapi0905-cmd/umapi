@@ -43,6 +43,32 @@ async function stripeTest(path,form,key){
 function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(session.metadata?.gift_kind??'carrot')===row.gift_kind&&giftAmount(row.gift_kind,Number(row.quantity))===Number(row.amount)&&(!row.stripe_session||session.id===row.stripe_session);}
 function supportCheckoutUrl(session){try{const u=new URL(session.url);return u.protocol==='https:'&&u.hostname==='checkout.stripe.com'&&!u.username&&!u.password&&!u.port?u.href:'';}catch{return '';}}
 const SUPPORT_KINDS=['carrot','basket','bouquet'];
+const SURVEY_OPTIONS={"gender":["男性","女性","その他"],"region":["北海道","青森県","岩手県","宮城県","秋田県","山形県","福島県","茨城県","栃木県","群馬県","埼玉県","千葉県","東京都","神奈川県","新潟県","富山県","石川県","福井県","山梨県","長野県","岐阜県","静岡県","愛知県","三重県","滋賀県","京都府","大阪府","兵庫県","奈良県","和歌山県","鳥取県","島根県","岡山県","広島県","山口県","徳島県","香川県","愛媛県","高知県","福岡県","佐賀県","長崎県","熊本県","大分県","宮崎県","鹿児島県","沖縄県","海外"],"interests":["競馬が好き","乗馬・馬術が好き","引退競走馬に関心がある","馬の写真・動画を見るのが好き","馬に関わる仕事・活動をしている","特定の推し馬がいる","これから馬について知りたい"],"source":["Instagram","X（旧Twitter）","TikTok","YouTube","友人・知人の紹介","馬術部・牧場からの紹介","インターネット検索","その他"]};
+const jstToday=(now=Date.now())=>new Date(now+9*3600000).toISOString().slice(0,10);
+function validateSurvey(b,now=Date.now()){
+ const dob=b.birthDate;if(typeof dob!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(dob)||dob<'1900-01-01'||dob>jstToday(now))return null;
+ const parsed=new Date(dob+'T00:00:00Z');if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==dob)return null;
+ const clean={birthDate:dob};for(const k of ['gender','region','source']){const v=b[k];if(v!==null&&v!==''&&!SURVEY_OPTIONS[k].includes(v))return null;clean[k]=v||null;}
+ if(!Array.isArray(b.interests)||b.interests.length>SURVEY_OPTIONS.interests.length||!b.interests.every(v=>SURVEY_OPTIONS.interests.includes(v)))return null;
+ clean.interests=[...new Set(b.interests)];return clean;
+}
+function safeAudience(rows){
+ const out={age:[],gender:[],region:[],interests:[],source:[]};
+ for(const dimension of Object.keys(out)){
+  const groups=rows.filter(r=>r.dimension===dimension);
+  // Do not expose small cohorts or small purchaser groups. Complementary suppression
+  // prevents subtraction of a single withheld purchaser group from the overall total.
+  const canShow=groups.filter(r=>Number(r.members)>=5&&Number(r.supporters)>=5);
+  const suppressed=groups.filter(r=>!canShow.includes(r)&&Number(r.supporters)>0);
+  const hideAllMoney=dimension!=='interests'&&suppressed.length===1;
+  for(const r of groups){
+   const members=Number(r.members),supporters=Number(r.supporters),gross=Number(r.gross);
+   if(![members,supporters,gross].every(Number.isSafeInteger)||members<5||supporters<0||supporters>members||gross<0)continue;
+   out[dimension].push({label:String(r.label),members,supporters:!hideAllMoney&&supporters>=5?supporters:null,gross:!hideAllMoney&&supporters>=5?gross:null});
+  }
+ }
+ return out;
+}
 function supportPolicyInput(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)return null;
  const clean={};for(const k of SUPPORT_KINDS){const p=value[k];if(!p||typeof p.open!=='boolean'||!(p.limit===null||Number.isInteger(p.limit)&&p.limit>=1&&p.limit<=10000))return null;clean[k]={open:k==='bouquet'?p.open:true,limit:k==='bouquet'?p.limit:null};}return clean;
@@ -99,6 +125,7 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_support_orders ADD COLUMN IF NOT EXISTS gift_kind text NOT NULL DEFAULT 'carrot', ADD COLUMN IF NOT EXISTS thanks_video_path text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS thanks_sent_at timestamptz`,
   sql`DO $$ DECLARE legacy record; BEGIN FOR legacy IN SELECT conname FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND contype='c' AND regexp_replace(pg_get_expr(conbin,conrelid),'[[:space:]()]','','g')='amount=quantity*300' LOOP EXECUTE format('ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT %I',legacy.conname); END LOOP; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND conname='umapi_demo_support_gift_price_check') THEN ALTER TABLE public.umapi_demo_support_orders ADD CONSTRAINT umapi_demo_support_gift_price_check CHECK ((gift_kind='carrot' AND amount=quantity*300) OR (gift_kind='basket' AND quantity=1 AND amount=3000) OR (gift_kind='bouquet' AND quantity=1 AND amount=10000)); END IF; END $$`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_user_idx ON public.umapi_demo_support_orders(user_id,created_at DESC)`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS managed_horse text`,
@@ -299,6 +326,33 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
+   if(['surveyStatus','surveyGet','surveySave'].includes(b.action)){
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    if(b.action==='surveyStatus'){const [row]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AS complete`;return res.status(200).json({complete:row?.complete===true});}
+    if(b.action==='surveySave'){
+     const p=validateSurvey(b);if(!p)return res.status(400).json({error:'survey_input'});
+     await sql`INSERT INTO public.umapi_demo_audience_profiles(user_id,birth_date,gender,region,interests,source) VALUES (${id},${p.birthDate}::date,${p.gender},${p.region},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(p.interests)}::jsonb)),${p.source}) ON CONFLICT(user_id) DO UPDATE SET birth_date=EXCLUDED.birth_date,gender=EXCLUDED.gender,region=EXCLUDED.region,interests=EXCLUDED.interests,source=EXCLUDED.source,updated_at=now()`;
+    }
+    const [p]=await sql`SELECT birth_date::text AS "birthDate",gender,region,interests,source FROM public.umapi_demo_audience_profiles WHERE user_id=${id}`;
+    return res.status(200).json({complete:!!p,profile:p||null});
+   }
+   if(b.action==='ownerAudience'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(!['month','all'].includes(b.period))return res.status(400).json({error:'input'});
+    const groups=await sql`WITH spend AS (
+     SELECT user_id,sum(amount)::bigint AS gross FROM public.umapi_demo_support_orders WHERE status='paid' AND (${b.period}='all' OR paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) GROUP BY user_id
+    ), members AS (
+     SELECT p.user_id,p.birth_date,p.gender,p.region,p.interests,p.source,COALESCE(s.gross,0) AS gross,EXTRACT(YEAR FROM age((now() AT TIME ZONE 'Asia/Tokyo')::date,p.birth_date))::int AS age_years
+     FROM neon_auth."user" u LEFT JOIN public.umapi_demo_audience_profiles p ON p.user_id=u.id::text LEFT JOIN spend s ON s.user_id=u.id::text WHERE u."emailVerified"=true
+    ), expanded AS (
+     SELECT d.dimension,d.label,m.gross FROM members m CROSS JOIN LATERAL (VALUES
+      ('age',CASE WHEN age_years IS NULL THEN '未回答' WHEN age_years<18 THEN '18歳未満' WHEN age_years<20 THEN '18〜19歳' WHEN age_years<30 THEN '20代' WHEN age_years<40 THEN '30代' WHEN age_years<50 THEN '40代' WHEN age_years<60 THEN '50代' WHEN age_years<70 THEN '60代' ELSE '70歳以上' END),
+      ('gender',COALESCE(m.gender,'未回答')),('region',COALESCE(m.region,'未回答')),('source',COALESCE(m.source,'未回答'))
+     ) AS d(dimension,label)
+     UNION ALL SELECT 'interests',i.label,m.gross FROM members m CROSS JOIN LATERAL unnest(CASE WHEN COALESCE(cardinality(m.interests),0)=0 THEN ARRAY['未回答']::text[] ELSE m.interests END) AS i(label)
+    ) SELECT dimension,label,count(*)::int AS members,count(*) FILTER (WHERE gross>0)::int AS supporters,COALESCE(sum(gross),0)::text AS gross FROM expanded GROUP BY dimension,label ORDER BY dimension,label`;
+    return res.status(200).json({test:true,period:b.period,minGroup:5,groups:safeAudience(groups)});
+   }
    if(b.action==='ownerDashboard'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     const [groups,metrics]=await sql.transaction([
@@ -354,6 +408,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(!supportEnabled())return res.status(503).json({error:'test_not_configured'});
     if(!uuid(b.id))return res.status(400).json({error:'input'});
     if(b.action==='supportCreate'){
+     const [survey]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AS complete,EXISTS(SELECT 1 FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}) AS existing`;
+     if(!survey.complete&&!survey.existing)return res.status(409).json({error:'survey_required'});
      const kind=b.gift??'carrot',amount=giftAmount(kind,b.quantity);if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||amount===null)return res.status(400).json({error:'input'});
      // A horse policy row serializes new order reservations and policy changes.
      // Count by acceptance month; pending orders reserve capacity until confirmed expired.
