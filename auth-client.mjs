@@ -105,7 +105,7 @@ $('survey-skip').onclick=()=>run(()=>saveSurvey(true));
 $('survey-cancel').onclick=()=>{if(busy||!surveyProfile)return;fillSurvey(null);surveySection.hidden=true;$('member').hidden=false;status('');};
 surveyEdit.onclick=()=>{if(!busy&&user?.emailVerified&&surveyProfile)showSurvey(surveyProfile);};
 $('survey-retry').onclick=()=>location.reload();
-$('survey-logout').onclick=()=>run(async()=>{const result=await auth.signOut();if(result.error)throw Error('logout');fillSurvey(null);await refresh();status('ログアウトしました。');});
+$('survey-logout').onclick=()=>run(async()=>{await fetch('/api/posts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clearVideoSession'}),cache:'no-store'}).catch(()=>{});const result=await auth.signOut();if(result.error)throw Error('logout');fillSurvey(null);await refresh();status('ログアウトしました。');});
 function showOtp(email){
   pendingEmail=email||'';
   $('otp-email').value=pendingEmail; $('otp-email').readOnly=!!pendingEmail;
