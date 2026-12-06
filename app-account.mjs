@@ -371,7 +371,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-edit-profile
 let postBusy=false;
 const pendingLikes=new Set();
 const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
-async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];}return data.posts;}
+async function getPosts(body,compact=false,startupToken){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];a.platformOwner=data.platformOwner===true;}return data.posts;}
 const photoStyle='display:block;width:100%;max-height:420px;object-fit:contain;border-radius:12px;margin-top:10px';
 function managedPostLabel(p){return Object.hasOwn(horseNames,p.managed_horse)?'<span style="display:inline-block;margin-left:6px;padding:3px 7px;border-radius:8px;background:#e2eee5;color:#245f43;font-size:11px;font-weight:700">'+horseNames[p.managed_horse]+' 管理者</span>':'';}
 // Manager media lists carry metadata only. Fetch the private media on explicit playback.
@@ -853,9 +853,38 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button></div>';if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
+function renderOwnerDashboard(body,data){
+ const keys=['orders','quantity','gross','horseAmount','estimatedFee','platformGross','platformNet'];
+ const valid=p=>p&&keys.every(k=>Number.isSafeInteger(p[k])&&p[k]>=0)&&p.gross===p.horseAmount+p.platformGross&&p.platformGross===p.estimatedFee+p.platformNet;
+ if(data?.test!==true||data.estimate!==true||!['month','all'].every(k=>valid(data[k]?.total)&&Object.keys(horseNames).every(h=>valid(data[k]?.horses?.[h]))&&Object.keys(supportGifts).every(g=>valid(data[k]?.gifts?.[g])))||!['verified_members','month_posts','month_posters','month_supporters'].every(k=>Number.isSafeInteger(Number(data.metrics?.[k]))&&Number(data.metrics[k])>=0))throw Error('owner_data');
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const money=n=>'¥'+Number(n).toLocaleString('ja-JP'),num=n=>Number(n).toLocaleString('ja-JP');
+ const grid=()=>make('div',undefined,'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0');
+ const tile=(label,value,hint)=>{const e=make('div',undefined,'padding:12px;border:1px solid #dfe8e1;border-radius:12px;min-width:0;overflow-wrap:anywhere;background:#f5f8f5');e.append(make('small',label,'color:#63716a'),make('strong',value,'display:block;font-size:22px;margin:5px 0'),make('small',hint,'font-size:11px;color:#63716a'));return e;};
+ const section=title=>{const e=make('section',undefined,'border-top:1px solid #dfe8e1;margin-top:16px;padding-top:12px');e.append(make('b',title,'display:block;margin-bottom:8px'));return e;};
+ const line=(label,value)=>{const e=make('div',undefined,'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #edf0ed;font-size:13px');e.append(make('span',label),make('b',value,'white-space:nowrap'));return e;};
+ body.replaceChildren();body.append(make('p','運営者限定・テスト試算。馬側75％、サービス手数料25％、決済費用は仮の3.6％をうまぴが負担。実際の入金・利益・振込ではありません。','font-size:12px;line-height:1.65;color:#77613b;background:#fff4d9;padding:10px;border-radius:9px'));
+ const tabs=grid(),content=make('div');const buttons={};
+ function draw(period){
+  for(const [k,b] of Object.entries(buttons)){b.className='btn '+(k===period?'primary':'soft');b.setAttribute('aria-pressed',String(k===period));}
+  const p=data[period],t=p.total;content.replaceChildren();const top=grid();top.append(tile('支援総額',money(t.gross),num(t.orders)+'件の決済完了'),tile('うまぴ取り分（試算）',money(t.platformNet),'決済費用控除後・運営費控除前'),tile('馬側還元予定（試算）',money(t.horseAmount),'全頭合計'),tile('推定決済手数料',money(t.estimatedFee),'うまぴ負担'));content.append(top,line('サービス手数料（控除前）',money(t.platformGross)));
+  const horses=section('馬ごとの支援・還元額');for(const [h,v] of Object.entries(p.horses)){const card=make('div',undefined,'border:1px solid #dfe8e1;border-radius:12px;padding:10px;margin:8px 0');card.append(make('b',horseNames[h]),line('支援総額',money(v.gross)),line('馬側還元予定（試算）',money(v.horseAmount)),line('うまぴ取り分（試算）',money(v.platformNet)),make('small',num(v.orders)+'件の決済完了','color:#63716a'));horses.append(card);}content.append(horses);
+  const gifts=section('ギフト別の実績');for(const [k,v] of Object.entries(p.gifts)){const g=supportGifts[k];gifts.append(line(g.icon+' '+g.name,money(v.gross)),make('small',num(v.orders)+'件 / '+num(v.quantity)+'個','display:block;color:#63716a;margin-bottom:8px'));}content.append(gifts);
+  const activity=section('利用状況（今月・現在）'),stats=grid();stats.append(tile('認証済み登録者',num(data.metrics.verified_members),'現在の人数'),tile('今月の投稿者',num(data.metrics.month_posters),'投稿した会員数'),tile('今月の投稿',num(data.metrics.month_posts),'現存する投稿数'),tile('今月の支援者',num(data.metrics.month_supporters),'決済完了した人数'));activity.append(stats,make('small','投稿者数はログイン利用者数ではありません。削除済み投稿・サンプル投稿は除外。','color:#63716a;line-height:1.6'));content.append(activity);
+  content.append(make('p','今月は日本時間の決済確認日で集計。返金、税金、実際の決済手数料、振込費用、その他運営費は未反映。精算・送金操作は未実装。','font-size:12px;color:#63716a;line-height:1.65;margin-top:12px'));
+ }
+ for(const [k,label] of [['month','今月'],['all','累計']]){const b=make('button',label);b.type='button';b.onclick=()=>draw(k);buttons[k]=b;tabs.append(b);}body.append(tabs,content);draw('month');
+}
+async function openOwnerDashboard(){
+ const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
+ const ui=supportDialog('うまぴ 経営ダッシュボード');if(!ui)return;const {d,q}=ui;
+ const live=()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true;let busy=false;
+ async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data);q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
+ await load();
+}
 function managerPublishButtons(p){
  const button=(kind,active,label)=>'<button type="button" class="btn soft sm" data-publish-kind="'+kind+'" data-publish-id="'+p.id+'" data-publish-active="'+String(!active)+'" style="margin:6px 5px 0 0">'+label+'</button>';
  return '<div>'+(p.has_video?button('reel',!!p.reel_at,p.reel_at?'リールから外す':'リールに掲載'):'')+((p.has_video||p.has_photo)?button('story',storyActive(p),storyActive(p)?'ストーリーから外す':'ストーリーに掲載（24h）'):'')+'</div>';
@@ -896,7 +925,7 @@ async function openManagerPanel(){
  const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
  document.body.append(d);d.showModal();void load();
 }
-document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-owner-open'))void openOwnerDashboard();if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
 document.addEventListener('click',async e=>{
  const compose=e.target.closest?.('#umapi-compose-fan'),refresh=e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]');
  if(compose)openPostPicker(compose.dataset.horse||'');
