@@ -103,6 +103,7 @@ window.umapiOpenSupportHistory=async function(){
  for(const r of data.orders){const item=document.createElement('div');item.style.cssText='border-bottom:1px solid #e3e9e4;padding:12px 0';const title=document.createElement('b');title.textContent=(horseNames[r.horse]||'推し馬')+' にんじん '+r.quantity+'個';const detail=document.createElement('p');detail.style.cssText='margin:6px 0;font-size:13px';detail.textContent='¥'+Number(r.amount).toLocaleString('ja-JP')+'（テスト）・'+(r.status==='paid'?'完了':r.status==='expired'?'期限切れ':'未確認')+'・'+new Date(r.created_at).toLocaleString('ja-JP');item.append(title,detail);if(r.status==='pending'){const button=document.createElement('button');button.className='btn soft sm';button.textContent='決済結果を確認';button.onclick=()=>{d.close();void openSupportResult(r.id);};item.append(button);}q('body').append(item);}
  }catch{if(d.open)q('status').textContent='履歴を取得できませんでした。';}
 };
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-support-history'))void window.umapiOpenSupportHistory();});
 function resumeSupportReturn(a){
  if(window.umapiAccount!==a||a?.state!=='member')return;const u=new URL(location.href),id=u.searchParams.get('support_order');if(!id)return;
  u.searchParams.delete('support_order');u.searchParams.delete('support_result');history.replaceState(null,'',u.href);void openSupportResult(id);
