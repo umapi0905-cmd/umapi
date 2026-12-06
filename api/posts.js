@@ -40,7 +40,7 @@ function supportCheckoutUrl(session){try{const u=new URL(session.url);return u.p
 const SUPPORT_KINDS=['carrot','basket','bouquet'];
 function supportPolicyInput(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)return null;
- const clean={};for(const k of SUPPORT_KINDS){const p=value[k];if(!p||typeof p.open!=='boolean'||!(p.limit===null||Number.isInteger(p.limit)&&p.limit>=1&&p.limit<=10000))return null;clean[k]={open:p.open,limit:p.limit};}return clean;
+ const clean={};for(const k of SUPPORT_KINDS){const p=value[k];if(!p||typeof p.open!=='boolean'||!(p.limit===null||Number.isInteger(p.limit)&&p.limit>=1&&p.limit<=10000))return null;clean[k]={open:p.open,limit:k==='bouquet'?p.limit:null};}return clean;
 }
 async function supportAvailability(sql,horse){
  const [policy]=await sql`SELECT settings FROM public.umapi_demo_support_policy WHERE horse=${horse}`;
@@ -340,7 +340,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
        SELECT ${b.id},${id},${b.horse},${b.quantity},${amount},${kind}
        FROM public.umapi_demo_support_policy p WHERE p.horse=${b.horse}
        AND (p.settings->${kind}->>'open')::boolean IS TRUE
-       AND ((p.settings->${kind}->>'limit') IS NULL OR
+       AND (${kind}<>'bouquet' OR (p.settings->${kind}->>'limit') IS NULL OR
         (SELECT count(*) FROM public.umapi_demo_support_orders o WHERE o.horse=p.horse AND o.gift_kind=${kind} AND o.status IN ('pending','paid') AND o.created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) < (p.settings->${kind}->>'limit')::integer)
        AND (SELECT count(*) FROM public.umapi_demo_support_orders WHERE user_id=${id} AND created_at>now()-interval '1 hour')<20
        ON CONFLICT DO NOTHING`
