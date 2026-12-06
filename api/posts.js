@@ -45,6 +45,17 @@ function supportCheckoutUrl(session){try{const u=new URL(session.url);return u.p
 const SUPPORT_KINDS=['carrot','basket','bouquet'];
 const SURVEY_OPTIONS={"gender":["男性","女性","その他"],"region":["北海道","青森県","岩手県","宮城県","秋田県","山形県","福島県","茨城県","栃木県","群馬県","埼玉県","千葉県","東京都","神奈川県","新潟県","富山県","石川県","福井県","山梨県","長野県","岐阜県","静岡県","愛知県","三重県","滋賀県","京都府","大阪府","兵庫県","奈良県","和歌山県","鳥取県","島根県","岡山県","広島県","山口県","徳島県","香川県","愛媛県","高知県","福岡県","佐賀県","長崎県","熊本県","大分県","宮崎県","鹿児島県","沖縄県","海外"],"interests":["競馬が好き","乗馬・馬術が好き","引退競走馬に関心がある","馬の写真・動画を見るのが好き","馬に関わる仕事・活動をしている","特定の推し馬がいる","これから馬について知りたい"],"source":["Instagram","X（旧Twitter）","TikTok","YouTube","友人・知人の紹介","馬術部・牧場からの紹介","インターネット検索","その他"]};
 const jstToday=(now=Date.now())=>new Date(now+9*3600000).toISOString().slice(0,10);
+// Demo policy: only self-declared adults may initiate or resume test Checkout.
+function supportAgeEligibility(dob,now=Date.now()){
+ if(typeof dob!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(dob)||dob<'1900-01-01'||dob>jstToday(now))return 'survey_required';
+ const d=new Date(dob+'T00:00:00Z');if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==dob)return 'survey_required';
+ const eighteenth=String(Number(dob.slice(0,4))+18).padStart(4,'0')+dob.slice(4);
+ return jstToday(now)>=eighteenth?'adult':'underage';
+}
+async function supportAgeStatus(sql,id){
+ const [profile]=await sql`SELECT birth_date::text AS dob FROM public.umapi_demo_audience_profiles WHERE user_id=${id}`;
+ return supportAgeEligibility(profile?.dob);
+}
 function validateSurvey(b,now=Date.now()){
  const dob=b.birthDate;if(typeof dob!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(dob)||dob<'1900-01-01'||dob>jstToday(now))return null;
  const parsed=new Date(dob+'T00:00:00Z');if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==dob)return null;
@@ -444,8 +455,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='supportStatus'){
      if(!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'input'});
-     const policy=await supportAvailability(sql,b.horse);
-     return res.status(200).json({enabled:supportEnabled(),test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
+     const [policy,ageStatus]=await Promise.all([supportAvailability(sql,b.horse),supportAgeStatus(sql,id)]);
+     return res.status(200).json({enabled:supportEnabled(),canPurchase:ageStatus==='adult',ageStatus,test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
     }
     if(b.action==='supportPolicySave'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
@@ -481,8 +492,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(!supportEnabled())return res.status(503).json({error:'test_not_configured'});
     if(!uuid(b.id))return res.status(400).json({error:'input'});
     if(b.action==='supportCreate'){
-     const [survey]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AS complete,EXISTS(SELECT 1 FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}) AS existing`;
-     if(!survey.complete&&!survey.existing)return res.status(409).json({error:'survey_required'});
+     const ageStatus=await supportAgeStatus(sql,id);
+     if(ageStatus!=='adult')return res.status(ageStatus==='underage'?403:409).json({error:ageStatus==='underage'?'support_underage':'survey_required'});
      const kind=b.gift??'carrot',amount=giftAmount(kind,b.quantity);if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||amount===null)return res.status(400).json({error:'input'});
      // A horse policy row serializes new order reservations and policy changes.
      // Count by acceptance month; pending orders reserve capacity until confirmed expired.
@@ -513,7 +524,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
     if(!row)return res.status(404).json({error:'order'});
-    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+    const canPurchase=(await supportAgeStatus(sql,id))==='adult';
+    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,canPurchase,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
     let session=await stripeTest('/'+encodeURIComponent(row.stripe_session));if(!validSupportSession(session,row))throw Error('stripe_mismatch');
     if(b.action==='supportCancel'&&session.status==='open'){
      // Only Stripe can close a payable session; a concurrent payment always takes precedence.
@@ -523,7 +535,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     const status=session.status==='complete'&&session.payment_status==='paid'?'paid':session.status==='expired'?'expired':'pending';
     const [saved]=await sql`UPDATE public.umapi_demo_support_orders SET status=CASE WHEN status='paid' OR ${status}='paid' THEN 'paid' WHEN status='expired' OR ${status}='expired' THEN 'expired' ELSE 'pending' END,paid_at=CASE WHEN ${status}='paid' THEN COALESCE(paid_at,now()) ELSE paid_at END WHERE id=${row.id} AND user_id=${id} RETURNING status`;
-    return res.status(200).json({test:true,status:saved.status,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+    return res.status(200).json({test:true,status:saved.status,canPurchase,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
    }
    if(b.action==='edit')return res.status(403).json({error:'editing_disabled'});
    if(b.action==='videoPosters'){
