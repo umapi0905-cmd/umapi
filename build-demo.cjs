@@ -58,6 +58,8 @@ original=original.slice(0,giftStart)+"    case 'sendGift': S.modal=null; render(
 replaceOnce('<p class="mute">実際の支援履歴は決済機能の導入後に表示されます。</p>', '<p class="mute">テスト決済のみ。実際の支援金は発生しません。</p><button type="button" class="btn soft block" id="umapi-support-history">テスト支援履歴を見る</button>');
 replaceOnce("その他の支援・交流は試用データです。","にんじん支援はテスト決済のみ。その他の支援・交流は試用データです。");
 
+// Real support inbox replaces the legacy sample DM view in demo.
+replaceOnce("function viewDM(){", "function viewDM(){ return window.umapiSupportDMView?.() || '<p class=\"mute\">読み込み中…</p>'; }\nfunction viewDMLegacy(){");
 // Route the existing story strip and Reels tab to authenticated manager media.
 replaceOnce("const live = S.posts.some(p=>p.h===h.id && p.live);", "const live = !!window.umapiHasStory?.(h.id);");
 replaceOnce("function viewReels(){", "function viewReels(){\n  if(window.umapiReelsView)return window.umapiReelsView();\n  return '<div class=\"sec\"><p>読み込み中…</p></div>';\n}\nfunction viewReelsLegacy(){");
