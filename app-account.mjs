@@ -122,24 +122,86 @@ window.umapiOpenSupportHistory=async function(){
  }catch{if(d.open)q('status').textContent='履歴を取得できませんでした。';}
 };
 document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-support-history'))void window.umapiOpenSupportHistory();});
-window.umapiOpenSupportInbox=async function(){
- const a=supportMember();if(!a)return;const ui=supportDialog('推し馬からのお便り');if(!ui)return;const {d,q}=ui;const live=()=>d.open&&window.umapiAccount===a;let objectUrl='';d.addEventListener('close',()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);},{once:true});
- q('status').textContent='読み込み中…';
- try{const data=await accountRequest('/api/posts',{action:'supportHistory'});if(!live())return;if(!data.test||!Array.isArray(data.orders))throw Error('support');
- const paid=data.orders.filter(r=>r.status==='paid');q('status').textContent=paid.length?'':'まだお便りはありません。';
- for(const r of paid){const item=document.createElement('section');item.style.cssText='background:#f0f5f1;padding:12px;border-radius:12px;margin:10px 0';const title=document.createElement('b');title.textContent=(horseNames[r.horse]||'推し馬')+'からのお便り';const msg=document.createElement('p');msg.textContent=giftTitle(r)+'ありがとう！🥕 応援は毎日の生活の力になるよ。';item.append(title,msg);const date=document.createElement('small');date.textContent=new Date(r.paid_at||r.created_at).toLocaleString('ja-JP')+'・自動メッセージ（テスト）';item.append(date);
- if(r.gift_kind==='bouquet'){const info=document.createElement('p');info.textContent=r.thanks_sent_at?'あなた宛てのお礼動画が届きました！':'個別お礼動画：管理者からの送信待ち';item.append(info);
- if(r.thanks_sent_at){const b=document.createElement('button');b.className='btn primary block';b.textContent='私だけのお礼動画を見る';b.onclick=async()=>{if(!live()||b.disabled)return;b.disabled=true;try{const token=await obtainAccountToken();const resp=await fetch('/api/posts?supportVideo='+encodeURIComponent(r.id),{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!resp.ok||!isPhoneVideoResponse(resp))throw Error('video');const blob=await resp.blob();if(!live()||!blob.size||blob.size>PHONE_VIDEO_MAX)throw Error('video');if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);q('body').querySelectorAll('video').forEach(v=>{v.pause();v.remove();});const v=document.createElement('video');v.controls=true;v.playsInline=true;v.style.cssText='width:100%;max-height:360px;border-radius:12px;background:#000;margin-top:8px';v.src=objectUrl;item.append(v);v.play().catch(()=>{});}catch{if(live())q('status').textContent='動画を再生できませんでした。再試行してください。';}finally{b.disabled=false;}};item.append(b);}}
- q('body').append(item);}
- }catch{if(live())q('status').textContent='お便りを取得できませんでした。';}
-};
-window.umapiSupportDMView=()=>'<h1 class="page">DM</h1><div class="sec"><h3>推し馬からのお便り</h3><p class="mute">応援への感謝や、あなただけのお礼動画が届きます。</p><button type="button" class="btn primary block" id="umapi-support-inbox">お便りを見る</button></div>';
-document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-support-inbox'))void window.umapiOpenSupportInbox();});
+// Real gift messages inside the original DM tab; account-scoped data, no sample messages.
+let dmMount=null;
+function clearSupportDM(){
+ if(!dmMount)return;
+ dmMount.abort.abort();for(const url of dmMount.urls)URL.revokeObjectURL(url);
+ dmMount=null;
+}
+const dmDate=value=>{const d=new Date(value);return Number.isFinite(+d)?d.toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'long',day:'numeric'}):'';};
+const dmTime=value=>{const d=new Date(value);return Number.isFinite(+d)?d.toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit'}):'';};
+function dmHorseAvatar(h,size){
+ try{if(typeof avatar==='function'&&typeof H==='function'&&H(h))return avatar(H(h),'',size);}catch{}
+ return '<div class="avatar" style="width:'+size+'px;height:'+size+'px;background:#e5ece5;display:grid;place-items:center;flex:none">🐴</div>';
+}
+function dmThanks(r){
+ if(r.gift_kind==='bouquet')return 'にんじんブーケをありがとう！💐 こんなに応援してくれてうれしいな。あなただけのお礼動画も楽しみに待っていてね。';
+ if(r.gift_kind==='basket')return 'にんじんバスケットをありがとう！🧺 みんなの応援が、僕たちの毎日の生活の力になるよ。';
+ return '応援にんじんを'+Number(r.quantity)+'個ありがとう！🥕 ごはんや毎日の生活に大切に使わせてもらうね。';
+}
+function dmEvents(orders){
+ const events=[];
+ for(const r of orders){
+  if(r.status!=='paid'||!Object.hasOwn(horseNames,r.horse))continue;
+  events.push({r,kind:'gift',at:r.paid_at||r.created_at,body:dmThanks(r)});
+  if(r.gift_kind==='bouquet'&&r.thanks_sent_at)events.push({r,kind:'video',at:r.thanks_sent_at,body:'お待たせ！ あなただけのお礼動画が届いたよ。いつも応援ありがとう🐴'});
+ }
+ return events.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||String(a.r.id).localeCompare(String(b.r.id))||a.kind.localeCompare(b.kind));
+}
+window.umapiSupportDMView=()=>'<div id="umapi-real-dm" class="dm-page"><div class="dm-title"><div><span class="eyebrow">DIRECT MESSAGE</span><h1 class="page">メッセージ</h1></div></div><div class="sec"><p class="mute">読み込み中…</p></div></div>';
+function mountSupportDM(root){
+ const node=root.querySelector('#umapi-real-dm'),a=window.umapiAccount;
+ if(!node){clearSupportDM();if(a)delete a.dmHorse;return;}
+ if(dmMount?.node===node&&dmMount.account===a)return;
+ const sameAccount=dmMount?.account===a;clearSupportDM();
+ const m={node,account:a,abort:new AbortController(),urls:new Set(),loading:false};dmMount=m;
+ const alive=()=>dmMount===m&&node.isConnected&&window.umapiAccount===a&&!m.abort.signal.aborted;
+ const shell=()=>'<div class="dm-title"><div><span class="eyebrow">DIRECT MESSAGE</span><h1 class="page">メッセージ</h1></div><button type="button" class="btn soft sm" data-dm-refresh aria-label="メッセージを更新">更新</button></div>';
+ if(a?.state!=='member'){node.innerHTML=shell()+'<div class="sec"><p class="mute">'+(a?.state==='guest'?'ログインすると推し馬からのお便りを受け取れます。':a?.state==='error'?'アカウント情報を取得できませんでした。':'アカウントを確認しています…')+'</p>'+(a?.state==='guest'?'<a class="btn primary block" href="/account">ログイン・新規登録</a>':'')+'</div>';return;}
+ function draw(scroll=false){
+  if(!alive())return;
+  for(const url of m.urls)URL.revokeObjectURL(url);m.urls.clear();
+  const events=dmEvents(a.dmOrders||[]),groups=Object.keys(horseNames).map(h=>({h,events:events.filter(e=>e.r.horse===h)})).filter(g=>g.events.length).sort((x,y)=>Date.parse(y.events.at(-1).at)-Date.parse(x.events.at(-1).at));
+  const group=groups.find(g=>g.h===a.dmHorse);
+  if(!group){
+   const rows=groups.map(g=>{const e=g.events.at(-1);return '<button type="button" data-dm-thread="'+g.h+'" style="display:flex;align-items:center;gap:12px;width:100%;padding:16px 20px;text-align:left;border-bottom:1px solid var(--line);min-width:0">'+dmHorseAvatar(g.h,50)+'<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:5px"><b style="font-size:15px">'+horseNames[g.h]+'</b><span class="chip" style="font-size:9px">公式</span></div><p style="font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:5px">'+postEscape(e.kind==='video'?'あなた宛てのお礼動画が届いたよ！':e.body)+'</p></div><small style="font-size:10px;color:var(--mute);flex:none">'+postEscape(dmTime(e.at))+'</small><span aria-hidden="true" style="color:var(--mute)">›</span></button>';}).join('');
+   node.innerHTML=shell()+'<p style="font-size:12px;color:var(--mute);padding:0 20px 12px">推し馬から届いたお便り</p><div role="status" data-dm-status style="padding:0 20px;color:var(--mute);font-size:11px"></div>'+rows+(!groups.length&&!m.loading?'<div class="sec" style="text-align:center;padding:45px 20px"><div style="font-size:32px;margin-bottom:10px">✉️</div><b>まだメッセージはありません</b><p class="mute" style="font-size:12px;line-height:1.7;margin-top:8px">応援ギフトを贈ると、推し馬からお便りが届きます。</p></div>':'')+'<div class="dm-reply-note">テスト環境 ・ 実際の請求や支援はありません</div>';
+   if(scroll)root.scrollTop=0;return;
+  }
+  const h=group.h;let lastDate='';
+  const messages=group.events.map(e=>{const date=dmDate(e.at),divider=date!==lastDate?'<div class="dm-date">'+postEscape(date)+'</div>':'';lastDate=date;const r=e.r;
+   const video=e.kind==='video'&&/^[0-9a-f-]{36}$/i.test(r.id)?'<div class="dm-video-card"><div data-dm-media style="background:linear-gradient(135deg,#203c30,#41634d);padding:25px 12px;color:white;text-align:center"><button type="button" data-dm-play="'+r.id+'" style="display:block;margin:auto;width:54px;height:54px;border-radius:50%;background:#ffffff30;color:#fff;font-size:22px" aria-label="お礼動画を再生">▶</button><p style="font-size:11px;margin-top:10px">あなただけの動画</p></div><div class="dm-video-caption"><b>💐 特別なお礼動画</b><small>購入者本人限定</small></div></div>':'';
+   const waiting=e.kind==='gift'&&r.gift_kind==='bouquet'&&!r.thanks_sent_at?'<div style="margin:8px 0 0;padding:9px 11px;background:#f4f0e5;border-radius:12px;color:#77613b;font-size:11px">💐 あなた宛ての動画を準備中です</div>':'';
+   return divider+'<div class="dm-bubble-row" style="margin-bottom:15px">'+dmHorseAvatar(h,32)+'<div class="dm-bubble-wrap" style="min-width:0"><small>'+horseNames[h]+' 公式アカウント</small><div class="dm-bubble">'+postEscape(e.body)+'</div>'+video+waiting+'<small class="dm-time">'+postEscape(dmTime(e.at))+'</small></div></div>';}).join('');
+  node.innerHTML='<div class="dm-thread-head" style="margin-top:0;padding:12px 14px;position:sticky;top:0;z-index:2;background:#fff"><button type="button" data-dm-back aria-label="メッセージ一覧に戻る" style="font-size:23px;width:36px;min-height:44px">‹</button><button type="button" data-act="horse" data-arg="'+h+'" style="display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left">'+dmHorseAvatar(h,42)+'<div class="grow"><b>'+horseNames[h]+'</b><small>推し馬公式アカウント</small></div></button><button class="btn soft sm" type="button" data-dm-refresh aria-label="メッセージを更新">更新</button></div><div role="status" data-dm-status style="padding:0 20px;color:var(--mute);font-size:11px"></div>'+messages+'<div class="dm-reply-note" style="border-top:1px solid var(--line)">推し馬からのお便り専用です<br>テスト環境 ・ 返信機能は未対応</div>';
+  if(scroll)requestAnimationFrame(()=>{if(alive())root.scrollTop=root.scrollHeight;});
+ }
+ function status(s){const el=node.querySelector('[data-dm-status]');if(el)el.textContent=s;}
+ async function refresh(){
+  if(!alive()||m.loading)return;m.loading=true;status('更新中…');
+  try{const data=await accountRequest('/api/posts',{action:'supportHistory'});if(!alive())return;if(data.test!==true||!Array.isArray(data.orders))throw Error('dm');a.dmOrders=data.orders;const before=root.scrollTop,nearBottom=root.scrollHeight-root.clientHeight-before<100;m.loading=false;draw(Boolean(a.dmHorse&&nearBottom));}
+  catch{if(alive()){m.loading=false;status('取得できませんでした。更新を押して再試行してください。');}}finally{m.loading=false;}
+ }
+ node.addEventListener('click',async e=>{
+  const back=e.target.closest('[data-dm-back]'),thread=e.target.closest('[data-dm-thread]'),refreshButton=e.target.closest('[data-dm-refresh]'),play=e.target.closest('[data-dm-play]');
+  if(back){delete a.dmHorse;draw(true);return;}
+  if(thread&&Object.hasOwn(horseNames,thread.dataset.dmThread)){a.dmHorse=thread.dataset.dmThread;draw(true);return;}
+  if(refreshButton){void refresh();return;}
+  if(!play||play.disabled||!alive())return;
+  const id=play.dataset.dmPlay;if(!a.dmOrders?.some(r=>r.id===id&&r.horse===a.dmHorse&&r.status==='paid'&&r.gift_kind==='bouquet'&&r.thanks_sent_at))return;
+  const media=play.closest('[data-dm-media]');play.disabled=true;play.textContent='…';status('動画を読み込み中…');
+  try{const token=await obtainAccountToken();if(!alive()||!media.isConnected)return;const resp=await fetch('/api/posts?supportVideo='+encodeURIComponent(id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:m.abort.signal});if(!resp.ok||!isPhoneVideoResponse(resp))throw Error('video');const blob=await resp.blob();if(!alive()||!media.isConnected||!blob.size||blob.size>PHONE_VIDEO_MAX)throw Error('video');const url=URL.createObjectURL(blob);m.urls.add(url);const v=document.createElement('video');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=url;v.style.cssText='display:block;width:100%;max-height:360px;object-fit:contain;background:#101b15';media.style.padding='0';media.replaceChildren(v);status('');v.play().catch(()=>{});}
+  catch{if(alive()&&media.isConnected){status('動画を再生できませんでした。もう一度お試しください。');play.disabled=false;play.textContent='▶';}}
+ });
+ draw(false);if(!sameAccount||!a.dmOrders)void refresh();
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&dmMount)dmMount.node.querySelectorAll('video').forEach(v=>v.pause());});
 async function openManagerSupport(horse){
  const a=supportMember();if(!a||!a.managerHorses?.includes(horse))return;const ui=supportDialog(horseNames[horse]+'のテスト支援管理');if(!ui)return;const {d,q}=ui;const live=()=>d.open&&window.umapiAccount===a;let busy=false;
  async function load(){if(!live()||busy)return;q('status').textContent='読み込み中…';try{const data=await accountRequest('/api/posts',{action:'supportManager',horse});if(!live())return;if(data.test!==true||!Array.isArray(data.orders))throw Error('support');q('body').replaceChildren();const summary=document.createElement('p');summary.style.fontWeight='700';summary.textContent='累計 ¥'+Number(data.summary.amount).toLocaleString('ja-JP')+'（テスト） / '+data.summary.orders+'件 / 個別動画待ち '+data.summary.awaiting+'件';q('body').append(summary);
  for(const r of data.orders){const row=document.createElement('section');row.style.cssText='border-bottom:1px solid #dfe8e1;padding:12px 0';const title=document.createElement('b');title.textContent=r.supporter+' さん';const detail=document.createElement('p');detail.textContent=giftTitle(r)+'・¥'+Number(r.amount).toLocaleString('ja-JP')+'・'+new Date(r.paid_at).toLocaleString('ja-JP');row.append(title,detail);
- if(r.gift_kind==='bouquet'){const note=document.createElement('p');note.textContent=r.thanks_sent_at?'個別動画：送信済み':'個別動画：未送信（購入者限定）';row.append(note);if(!r.thanks_sent_at&&data.videoEnabled){const file=document.createElement('input');file.type='file';file.accept='video/mp4,video/quicktime,.mp4,.mov';file.style.maxWidth='100%';const button=document.createElement('button');button.className='btn primary block';button.textContent='この方だけに動画を送る';button.style.marginTop='8px';button.onclick=async()=>{if(busy||!live())return;const f=file.files?.[0],type=phoneVideoType(f);if(!f||!type||!f.size||f.size>PHONE_VIDEO_MAX){q('status').textContent='100MB以下のMP4またはMOVを選択してください。';return;}if(!confirm(r.supporter+'さんのみにこの動画を送信しますか？'))return;busy=true;button.disabled=true;file.disabled=true;q('status').textContent='動画を準備中…';try{const ticket=await accountRequest('/api/posts',{action:'supportReserveVideo',id:r.id,size:f.size,contentType:type,managedHorse:horse});if(!ticket.uploaded){if(typeof ticket.pathname!=='string'||!ticket.pathname.startsWith('demo/private-thanks/')||typeof ticket.token!=='string')throw Error('ticket');await putVideo(ticket.pathname,f,{access:'private',token:ticket.token,contentType:type,multipart:f.size>10000000,onUploadProgress:p=>{if(live())q('status').textContent='動画を送信中… '+Math.round(p.percentage)+'%';}});}const result=await accountRequest('/api/posts',{action:'supportSendVideo',id:r.id,horse});if(!result.sent)throw Error('send');busy=false;if(live())await load();}catch{if(live())q('status').textContent='送信を確認できませんでした。保存上限・ファイル・通信を確認して再試行してください。';}finally{busy=false;button.disabled=false;file.disabled=false;}};row.append(file,button);}}
+ if(r.gift_kind==='bouquet'){const note=document.createElement('p');note.textContent=r.thanks_sent_at?'個別動画：送信済み':'個別動画：未送信（購入者限定）';row.append(note);if(!r.thanks_sent_at&&data.videoEnabled){const file=document.createElement('input');file.type='file';file.accept='video/mp4,video/quicktime,.mp4,.mov';file.style.maxWidth='100%';const button=document.createElement('button');button.className='btn primary block';button.textContent='個別お礼動画を送る';button.style.marginTop='8px';button.onclick=async()=>{if(busy||!live())return;const f=file.files?.[0],type=phoneVideoType(f);if(!f||!type||!f.size||f.size>PHONE_VIDEO_MAX){q('status').textContent='100MB以下のMP4またはMOVを選択してください。';return;}if(!confirm(r.supporter+'さんのみにこの動画を送信しますか？'))return;busy=true;button.disabled=true;file.disabled=true;q('status').textContent='動画を準備中…';try{const ticket=await accountRequest('/api/posts',{action:'supportReserveVideo',id:r.id,size:f.size,contentType:type,managedHorse:horse});if(!ticket.uploaded){if(typeof ticket.pathname!=='string'||!ticket.pathname.startsWith('demo/private-thanks/')||typeof ticket.token!=='string')throw Error('ticket');await putVideo(ticket.pathname,f,{access:'private',token:ticket.token,contentType:type,multipart:f.size>10000000,onUploadProgress:p=>{if(live())q('status').textContent='動画を送信中… '+Math.round(p.percentage)+'%';}});}const result=await accountRequest('/api/posts',{action:'supportSendVideo',id:r.id,horse});if(!result.sent)throw Error('send');busy=false;if(live())await load();}catch{if(live())q('status').textContent='送信を確認できませんでした。保存上限・ファイル・通信を確認して再試行してください。';}finally{busy=false;button.disabled=false;file.disabled=false;}};const hint=document.createElement('p');hint.textContent='① 動画を選択（MP4 / MOV） → ② 送信';hint.style.cssText='font-size:12px;color:#63716a;margin:8px 0';row.append(hint,file,button);}}
  q('body').append(row);}
  q('status').textContent=data.orders.length?'決済完了分のみ表示（最新最大100件）。':'まだ完了した応援はありません。';
  }catch{if(live())q('status').textContent='支援管理を読み込めませんでした。';}}
@@ -735,7 +797,7 @@ async function openFanComments(postId){
 }
 window.umapiManagerEntry=function(){
  const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button></div>';if(!a.managerHorses?.length)return saved;
- return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button></div>';
+ return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
 function managerPublishButtons(p){
  const button=(kind,active,label)=>'<button type="button" class="btn soft sm" data-publish-kind="'+kind+'" data-publish-id="'+p.id+'" data-publish-active="'+String(!active)+'" style="margin:6px 5px 0 0">'+label+'</button>';
@@ -777,7 +839,7 @@ async function openManagerPanel(){
  const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
  document.body.append(d);d.showModal();void load();
 }
-document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();});
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
 document.addEventListener('click',async e=>{
  const compose=e.target.closest?.('#umapi-compose-fan'),refresh=e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]');
  if(compose)openPostPicker(compose.dataset.horse||'');
@@ -787,6 +849,7 @@ document.addEventListener('click',async e=>{
 
 let videoObserver;
 window.umapiObserveVideos=function(root){
+ mountSupportDM(root);
  mountReels(root);
  if(videoObserver)videoObserver.disconnect();
  if(!('IntersectionObserver' in window)){root.querySelectorAll('video.scene').forEach(v=>{v.controls=true;});return;}
