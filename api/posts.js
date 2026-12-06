@@ -372,6 +372,23 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     ]);
     return res.status(200).json({recorded:true});
    }
+   // Read-only member directory. Never return individual survey answers, payment history or email.
+   if(b.action==='ownerMembers'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(typeof b.search!=='string'||b.search.length>100||!['all','complete','incomplete'].includes(b.filter)||!Number.isSafeInteger(b.page)||b.page<1||b.page>10000)return res.status(400).json({error:'input'});
+    const search=b.search.trim(),filter=b.filter,offset=(b.page-1)*30;
+    const [summary,rows]=await sql.transaction([
+     sql`SELECT count(*)::int AS total,count(p.user_id)::int AS complete FROM neon_auth."user" u LEFT JOIN public.umapi_demo_audience_profiles p ON p.user_id=u.id::text WHERE u."emailVerified"=true`,
+     sql`SELECT u.id::text AS id,COALESCE(u.name,'うまぴユーザー') AS name,u.email,(p.user_id IS NOT NULL) AS complete
+      FROM neon_auth."user" u LEFT JOIN public.umapi_demo_audience_profiles p ON p.user_id=u.id::text
+      WHERE u."emailVerified"=true
+       AND (${filter}='all' OR (${filter}='complete' AND p.user_id IS NOT NULL) OR (${filter}='incomplete' AND p.user_id IS NULL))
+       AND (${search}='' OR strpos(lower(COALESCE(u.name,'')),lower(${search}))>0 OR u.id::text=${search} OR lower(u.email)=lower(${search}))
+      ORDER BY lower(COALESCE(u.name,'')),u.id LIMIT 31 OFFSET ${offset}`
+    ],{isolationLevel:'RepeatableRead',readOnly:true});
+    const members=rows.slice(0,30).map(u=>({id:u.id,name:u.name,complete:u.complete===true,owner:isPlatformOwner(u.email),horses:assignedHorses(u.email)}));
+    return res.status(200).json({test:true,summary:{total:Number(summary[0].total),complete:Number(summary[0].complete)},page:b.page,hasMore:rows.length>30,members});
+   }
    if(b.action==='ownerBehavior'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     const [activity,payments,media,trend]=await sql.transaction([
