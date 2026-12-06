@@ -20,6 +20,20 @@ function streamIdentity(cookie){
  try{const raw=(cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(STREAM_COOKIE+'='))?.slice(STREAM_COOKIE.length+1);if(!raw||raw.length>2048)return null;const [value,sig,extra]=raw.split('.');if(extra!==undefined||!value||!sig)return null;const expected=Buffer.from(streamSignature(value)),actual=Buffer.from(sig);if(expected.length!==actual.length||!crypto.timingSafeEqual(expected,actual))return null;const p=JSON.parse(Buffer.from(value,'base64url').toString('utf8'));return typeof p.id==='string'&&p.id&&Number.isSafeInteger(p.exp)&&p.exp>Date.now()?p.id:null;}catch{return null;}
 }
 function byteRange(header,size){if(typeof header!=='string')return null;const m=/^bytes=(\d*)-(\d*)$/.exec(header);if(!m||(!m[1]&&!m[2]))return false;let start,end;if(!m[1]){const suffix=Number(m[2]);if(!Number.isSafeInteger(suffix)||suffix<=0)return false;start=Math.max(0,size-suffix);end=size-1;}else{start=Number(m[1]);end=m[2]?Number(m[2]):size-1;if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=size||end<start)return false;end=Math.min(end,size-1);}return {start,end};}
+const SUPPORT_ORIGIN='https://umaoshi-git-demo-umapi.vercel.app';
+const SUPPORT_PRICE=300;
+const SUPPORT_HORSES={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
+const supportEnabled=()=>process.env.VERCEL_GIT_COMMIT_REF==='demo'&&/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'');
+async function stripeTest(path,form,key){
+ if(!supportEnabled())throw Error('test_disabled');
+ const headers={Authorization:'Bearer '+process.env.STRIPE_TEST_SECRET_KEY};
+ if(form){headers['Content-Type']='application/x-www-form-urlencoded';headers['Idempotency-Key']=key;}
+ const response=await fetch('https://api.stripe.com/v1/checkout/sessions'+path,{method:form?'POST':'GET',headers,...(form?{body:new URLSearchParams(form)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw Error('stripe_request');
+ const data=await response.json();if(data.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(data.id||''))throw Error('stripe_mode');return data;
+}
+function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(!row.stripe_session||session.id===row.stripe_session);}
+function supportCheckoutUrl(session){try{const u=new URL(session.url);return u.protocol==='https:'&&u.hostname==='checkout.stripe.com'&&!u.username&&!u.password&&!u.port?u.href:'';}catch{return '';}}
 let cachedJwks=null,cachedJwksUrl='';
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
@@ -62,6 +76,8 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS extra_photos text[] NOT NULL DEFAULT ARRAY[]::text[]`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_path text NOT NULL DEFAULT ''`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_poster text NOT NULL DEFAULT ''`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_orders (id uuid PRIMARY KEY,user_id text NOT NULL,horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),quantity integer NOT NULL CHECK(quantity BETWEEN 1 AND 10),amount integer NOT NULL CHECK(amount=quantity*300),stripe_session text UNIQUE,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','expired')),created_at timestamptz NOT NULL DEFAULT now(),paid_at timestamptz)`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_user_idx ON public.umapi_demo_support_orders(user_id,created_at DESC)`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS managed_horse text`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS reel_at timestamptz`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS story_until timestamptz`,
@@ -239,6 +255,34 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
+   if(['supportStatus','supportCreate','supportVerify','supportHistory'].includes(b.action)){
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    if(b.action==='supportStatus')return res.status(200).json({enabled:supportEnabled(),test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10});
+    if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,status,created_at,paid_at FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
+    if(!supportEnabled())return res.status(503).json({error:'test_not_configured'});
+    if(!uuid(b.id))return res.status(400).json({error:'input'});
+    if(b.action==='supportCreate'){
+     if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||!Number.isInteger(b.quantity)||b.quantity<1||b.quantity>10)return res.status(400).json({error:'input'});
+     await sql`INSERT INTO public.umapi_demo_support_orders(id,user_id,horse,quantity,amount) SELECT ${b.id},${id},${b.horse},${b.quantity},${b.quantity*SUPPORT_PRICE} WHERE (SELECT count(*) FROM public.umapi_demo_support_orders WHERE user_id=${id} AND created_at>now()-interval '1 hour')<20 ON CONFLICT DO NOTHING`;
+     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,stripe_session,status,created_at FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
+     if(!row||row.horse!==b.horse||Number(row.quantity)!==b.quantity||row.status!=='pending')return res.status(409).json({error:'order'});
+     if(Date.now()-Date.parse(row.created_at)>23*3600000)return res.status(409).json({error:'order_expired'});
+     const form={'mode':'payment','payment_method_types[0]':'card','locale':'ja','client_reference_id':row.id,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'line_items[0][quantity]':String(row.quantity),'line_items[0][price_data][currency]':'jpy','line_items[0][price_data][unit_amount]':String(SUPPORT_PRICE),'line_items[0][price_data][product_data][name]':'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'へのにんじん','success_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=return','cancel_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=cancel'};
+     const session=row.stripe_session?await stripeTest('/'+encodeURIComponent(row.stripe_session)):await stripeTest('',form,'umapi-demo-support-'+row.id);
+     if(!validSupportSession(session,row))throw Error('stripe_mismatch');
+     const linked=await sql`UPDATE public.umapi_demo_support_orders SET stripe_session=${session.id} WHERE id=${row.id} AND user_id=${id} AND (stripe_session IS NULL OR stripe_session=${session.id}) RETURNING id`;if(!linked.length)throw Error('stripe_link');
+     if(session.status!=='open')return res.status(200).json({test:true,orderId:row.id,verify:true});
+     const url=supportCheckoutUrl(session);if(!url)throw Error('stripe_url');
+     return res.status(200).json({test:true,orderId:row.id,url});
+    }
+    const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
+    if(!row)return res.status(404).json({error:'order'});
+    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,horse:row.horse,quantity:row.quantity,amount:row.amount});
+    const session=await stripeTest('/'+encodeURIComponent(row.stripe_session));if(!validSupportSession(session,row))throw Error('stripe_mismatch');
+    const status=session.status==='complete'&&session.payment_status==='paid'?'paid':session.status==='expired'?'expired':'pending';
+    const [saved]=await sql`UPDATE public.umapi_demo_support_orders SET status=CASE WHEN status='paid' THEN 'paid' ELSE ${status} END,paid_at=CASE WHEN ${status}='paid' THEN COALESCE(paid_at,now()) ELSE paid_at END WHERE id=${row.id} AND user_id=${id} RETURNING status`;
+    return res.status(200).json({test:true,status:saved.status,horse:row.horse,quantity:row.quantity,amount:row.amount});
+   }
    if(b.action==='edit')return res.status(403).json({error:'editing_disabled'});
    if(b.action==='videoPosters'){
     if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>8||!b.ids.every(uuid))return res.status(400).json({error:'input'});
