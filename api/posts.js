@@ -72,6 +72,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const target=req.query.reelId??null;
    if(target!==null&&!uuid(target))return res.status(400).json({error:'input'});
    const media=await sql`SELECT p.id::text AS id,p.managed_horse,p.body,p.created_at,p.reel_at,p.story_until,(p.video_path<>'') AS has_video,(p.photo<>'') AS has_photo,(p.user_id=${id}) AS mine,
+   (SELECT v.reserved_bytes FROM public.umapi_demo_video_slots v WHERE v.post_id=p.id AND v.state='published') AS video_bytes,
    (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,
    EXISTS(SELECT 1 FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like' AND r.user_id=${id}) AS liked,
    (SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments
@@ -101,7 +102,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const [row]=await sql`SELECT p.video_path FROM public.umapi_demo_posts p WHERE p.id=${target} AND p.video_path<>'' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
    if(!row)return res.status(404).json({error:'post'});
    const {get}=await import('@vercel/blob');
-   const media=await get(row.video_path,{access:'private',useCache:false});
+   // Each upload has a unique immutable path; access is checked above on every request.
+   const media=await get(row.video_path,{access:'private',useCache:true});
    if(media?.statusCode!==200||!validVideo(media.blob,row.video_path)){if(media?.stream)await media.stream.cancel();return res.status(404).json({error:'video'});}
    res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',media.blob.contentType);res.setHeader('Content-Length',String(media.blob.size));res.setHeader('Content-Disposition','inline');res.setHeader('X-Content-Type-Options','nosniff');
    const {Readable}=require('node:stream');const {pipeline}=require('node:stream/promises');
