@@ -22,6 +22,9 @@ function streamIdentity(cookie){
 function byteRange(header,size){if(typeof header!=='string')return null;const m=/^bytes=(\d*)-(\d*)$/.exec(header);if(!m||(!m[1]&&!m[2]))return false;let start,end;if(!m[1]){const suffix=Number(m[2]);if(!Number.isSafeInteger(suffix)||suffix<=0)return false;start=Math.max(0,size-suffix);end=size-1;}else{start=Number(m[1]);end=m[2]?Number(m[2]):size-1;if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=size||end<start)return false;end=Math.min(end,size-1);}return {start,end};}
 const SUPPORT_ORIGIN='https://umaoshi-git-demo-umapi.vercel.app';
 const SUPPORT_PRICE=300;
+const SUPPORT_GIFTS=Object.freeze({carrot:{name:'応援にんじん',price:300,max:10},basket:{name:'にんじんバスケット',price:3000,max:1},bouquet:{name:'にんじんブーケ',price:10000,max:1}});
+const supportGift=kind=>typeof kind==='string'&&Object.hasOwn(SUPPORT_GIFTS,kind)?SUPPORT_GIFTS[kind]:null;
+const giftAmount=(kind,qty)=>{const g=supportGift(kind);return g&&Number.isInteger(qty)&&qty>=1&&qty<=g.max?g.price*qty:null;};
 const SUPPORT_HORSES={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
 const supportEnabled=()=>process.env.VERCEL_GIT_COMMIT_REF==='demo'&&/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'');
 async function stripeTest(path,form,key){
@@ -32,7 +35,7 @@ async function stripeTest(path,form,key){
  if(!response.ok){const detail=await response.json().catch(()=>null);const safe=v=>typeof v==='string'&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(v)?v:'unknown';console.warn('stripe test request failed',response.status,safe(detail?.error?.type),safe(detail?.error?.code),safe(detail?.error?.param));throw Error('stripe_request');}
  const data=await response.json();if(data.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(data.id||''))throw Error('stripe_mode');return data;
 }
-function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(!row.stripe_session||session.id===row.stripe_session);}
+function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(session.metadata?.gift_kind??'carrot')===row.gift_kind&&giftAmount(row.gift_kind,Number(row.quantity))===Number(row.amount)&&(!row.stripe_session||session.id===row.stripe_session);}
 function supportCheckoutUrl(session){try{const u=new URL(session.url);return u.protocol==='https:'&&u.hostname==='checkout.stripe.com'&&!u.username&&!u.password&&!u.port?u.href:'';}catch{return '';}}
 let cachedJwks=null,cachedJwksUrl='';
 module.exports = async function(req,res){
@@ -77,6 +80,8 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_path text NOT NULL DEFAULT ''`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_poster text NOT NULL DEFAULT ''`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_orders (id uuid PRIMARY KEY,user_id text NOT NULL,horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),quantity integer NOT NULL CHECK(quantity BETWEEN 1 AND 10),amount integer NOT NULL CHECK(amount=quantity*300),stripe_session text UNIQUE,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','expired')),created_at timestamptz NOT NULL DEFAULT now(),paid_at timestamptz)`,
+  sql`ALTER TABLE public.umapi_demo_support_orders ADD COLUMN IF NOT EXISTS gift_kind text NOT NULL DEFAULT 'carrot', ADD COLUMN IF NOT EXISTS thanks_video_path text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS thanks_sent_at timestamptz`,
+  sql`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND conname='umapi_demo_support_gift_price_check') THEN ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT IF EXISTS umapi_demo_support_orders_amount_check; ALTER TABLE public.umapi_demo_support_orders ADD CONSTRAINT umapi_demo_support_gift_price_check CHECK ((gift_kind='carrot' AND amount=quantity*300) OR (gift_kind='basket' AND quantity=1 AND amount=3000) OR (gift_kind='bouquet' AND quantity=1 AND amount=10000)); END IF; END $$`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_user_idx ON public.umapi_demo_support_orders(user_id,created_at DESC)`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS managed_horse text`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS reel_at timestamptz`,
@@ -84,6 +89,7 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS post_kind text NOT NULL DEFAULT 'normal' CHECK(post_kind IN ('normal','story','reel','reel_feed'))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_video_slots (post_id uuid PRIMARY KEY,user_id text NOT NULL,slot int UNIQUE NOT NULL CHECK(slot BETWEEN 1 AND 20),owner_slot int NOT NULL CHECK(owner_slot BETWEEN 1 AND 3),pathname text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','published','discarded')),UNIQUE(user_id,owner_slot))`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS managed_horse text`,
+  sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS private_support boolean NOT NULL DEFAULT false`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS reserved_bytes integer NOT NULL DEFAULT 30000000 CHECK(reserved_bytes BETWEEN 1 AND 100000000)`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS media_type text NOT NULL DEFAULT 'video/mp4' CHECK(media_type IN ('video/mp4','video/quicktime'))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reactions (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,kind text NOT NULL CHECK(kind IN ('like','repost')),created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(post_id,user_id,kind))`,
@@ -135,10 +141,10 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    return res.status(200).json({posts,managerHorses,videoEnabled:videoEnabled()});
   }
   // Video storage is private, and only enabled on the demo branch.
-  if(req.method==='GET'&&req.query?.video!==undefined){
+  if(req.method==='GET'&&(req.query?.video!==undefined||req.query?.supportVideo!==undefined)){
    if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
-   const target=req.query.video;if(!uuid(target))return res.status(400).json({error:'input'});
-   const [row]=await sql`SELECT p.video_path FROM public.umapi_demo_posts p WHERE p.id=${target} AND p.video_path<>'' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
+   const privateSupport=req.query.supportVideo!==undefined,target=privateSupport?req.query.supportVideo:req.query.video;if(!uuid(target))return res.status(400).json({error:'input'});
+   const [row]=privateSupport?await sql`SELECT thanks_video_path AS video_path FROM public.umapi_demo_support_orders WHERE id=${target} AND user_id=${id} AND status='paid' AND gift_kind='bouquet' AND thanks_sent_at IS NOT NULL AND thanks_video_path<>''`:await sql`SELECT p.video_path FROM public.umapi_demo_posts p WHERE p.id=${target} AND p.video_path<>'' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
    if(!row)return res.status(404).json({error:'post'});
    if(streaming&&req.headers.range!==undefined){
     const {head}=await import('@vercel/blob');const meta=await head(row.video_path);
@@ -162,23 +168,24 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const {Readable}=require('node:stream');const {pipeline}=require('node:stream/promises');
    await pipeline(Readable.fromWeb(media.stream),res);return;
   }
-  if(req.method==='POST'&&req.body?.action==='reserveVideo'){
+  if(req.method==='POST'&&['reserveVideo','supportReserveVideo'].includes(req.body?.action)){
    if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
-   const b=req.body;if(!managerHorses.includes(b.managedHorse))return res.status(403).json({error:'manager_required'});
+   const b=req.body,privateSupport=b.action==='supportReserveVideo';if(!managerHorses.includes(b.managedHorse))return res.status(403).json({error:'manager_required'});
    const type=b.contentType??'video/mp4';
    if(!uuid(b.id)||!Number.isInteger(b.size)||b.size<1||b.size>VIDEO_MAX||!VIDEO_TYPES.includes(type))return res.status(400).json({error:'input'});
+   if(privateSupport){const [order]=await sql`SELECT id FROM public.umapi_demo_support_orders WHERE id=${b.id} AND horse=${b.managedHorse} AND gift_kind='bouquet' AND status='paid' AND thanks_video_path=''`;if(!order)return res.status(404).json({error:'order'});}
    const {head,del,BlobNotFoundError}=await import('@vercel/blob');
    // Slots remain reserved until a token cannot be used again. Cleanup is idempotent.
    const stale=await sql`UPDATE public.umapi_demo_video_slots SET state='discarded' WHERE post_id IN(SELECT post_id FROM public.umapi_demo_video_slots WHERE (state='discarded' AND expires_at<now()-interval '1 hour') OR (state='reserved' AND expires_at<now()-interval '5 minutes') LIMIT 3) AND state IN ('discarded','reserved') RETURNING post_id,pathname`;
    for(const row of stale){try{await del(row.pathname);await sql`DELETE FROM public.umapi_demo_video_slots WHERE post_id=${row.post_id} AND pathname=${row.pathname} AND state='discarded'`;}catch{console.warn('video cleanup pending');}}
-   const pathname='demo/videos/'+b.id+'-'+require('node:crypto').randomUUID()+(type==='video/quicktime'?'.mov':'.mp4');
-   let [slot]=await sql`SELECT post_id,pathname,expires_at,state,managed_horse,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id}`;
+   const pathname=(privateSupport?'demo/private-thanks/':'demo/videos/')+b.id+'-'+require('node:crypto').randomUUID()+(type==='video/quicktime'?'.mov':'.mp4');
+   let [slot]=await sql`SELECT post_id,pathname,expires_at,state,managed_horse,reserved_bytes,media_type,private_support FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id}`;
    if(!slot){
-    try{const [allocated]=await sql.transaction([sql`INSERT INTO public.umapi_demo_video_slots(post_id,user_id,slot,owner_slot,pathname,expires_at,managed_horse,reserved_bytes,media_type) SELECT ${b.id},${id},s,o,${pathname},now()+interval '15 minutes',${b.managedHorse},${b.size},${type} FROM generate_series(1,20) s CROSS JOIN generate_series(1,3) o WHERE NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots v WHERE v.slot=s OR (v.user_id=${id} AND v.owner_slot=o)) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts p WHERE p.id=${b.id}) AND (SELECT COALESCE(sum(reserved_bytes),0) FROM public.umapi_demo_video_slots)+${b.size}<=${VIDEO_BUDGET} ORDER BY s,o LIMIT 1 ON CONFLICT DO NOTHING RETURNING post_id,pathname,expires_at,state,managed_horse,reserved_bytes,media_type`],{isolationLevel:'Serializable'});[slot]=allocated;}catch(e){if(e.code==='40001')return res.status(409).json({error:'video_retry'});throw e;}
+    try{const [allocated]=await sql.transaction([sql`INSERT INTO public.umapi_demo_video_slots(post_id,user_id,slot,owner_slot,pathname,expires_at,managed_horse,reserved_bytes,media_type,private_support) SELECT ${b.id},${id},s,o,${pathname},now()+interval '15 minutes',${b.managedHorse},${b.size},${type},${privateSupport} FROM generate_series(1,20) s CROSS JOIN generate_series(1,3) o WHERE NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots v WHERE v.slot=s OR (v.user_id=${id} AND v.owner_slot=o)) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts p WHERE p.id=${b.id}) AND (SELECT COALESCE(sum(reserved_bytes),0) FROM public.umapi_demo_video_slots)+${b.size}<=${VIDEO_BUDGET} ORDER BY s,o LIMIT 1 ON CONFLICT DO NOTHING RETURNING post_id,pathname,expires_at,state,managed_horse,reserved_bytes,media_type,private_support`],{isolationLevel:'Serializable'});[slot]=allocated;}catch(e){if(e.code==='40001')return res.status(409).json({error:'video_retry'});throw e;}
    }
-   if(slot&&(slot.media_type!==type||b.size>slot.reserved_bytes))return res.status(409).json({error:'video_reservation'});
+   if(slot&&(slot.private_support!==privateSupport||slot.media_type!==type||b.size>slot.reserved_bytes))return res.status(409).json({error:'video_reservation'});
    if(slot&&slot.managed_horse!==b.managedHorse)return res.status(403).json({error:'manager_required'});
-   if(slot?.state==='published'){const posted=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND video_path=${slot.pathname}`;if(posted.length)return res.status(200).json({uploaded:true});}
+   if(!privateSupport&&slot?.state==='published'){const posted=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND video_path=${slot.pathname}`;if(posted.length)return res.status(200).json({uploaded:true});}
    if(!slot||slot.state!=='reserved')return res.status(429).json({error:'video_limit'});
    let existing;try{existing=await head(slot.pathname);}catch(err){if(!(err instanceof BlobNotFoundError))throw err;}
    if(existing){if(!validVideo(existing,slot.pathname)||existing.contentType!==slot.media_type||existing.size>slot.reserved_bytes)return res.status(409).json({error:'video_invalid'});return res.status(200).json({uploaded:true});}
@@ -255,20 +262,39 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
-   if(['supportStatus','supportCreate','supportVerify','supportHistory','supportCancel'].includes(b.action)){
+   if(['supportStatus','supportCreate','supportVerify','supportHistory','supportCancel','supportManager','supportSendVideo'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
-    if(b.action==='supportStatus')return res.status(200).json({enabled:supportEnabled(),test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10});
-    if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,status,created_at,paid_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
+    if(b.action==='supportStatus')return res.status(200).json({enabled:supportEnabled(),test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS});
+    if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
+    if(b.action==='supportManager'){
+     if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
+     const [summary]=await sql`SELECT count(*)::int AS orders,COALESCE(sum(amount),0)::int AS amount,COALESCE(sum(quantity) FILTER (WHERE gift_kind='carrot'),0)::int AS carrots,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NULL)::int AS awaiting FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
+     const orders=await sql`SELECT o.id::text AS id,o.gift_kind,o.quantity,o.amount,o.paid_at,o.thanks_sent_at,COALESCE(u.name,'うまぴユーザー') AS supporter FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id WHERE o.horse=${b.horse} AND o.status='paid' ORDER BY (o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL) DESC,o.paid_at DESC LIMIT 100`;
+     return res.status(200).json({test:true,summary,orders,videoEnabled:videoEnabled()});
+    }
+    if(b.action==='supportSendVideo'){
+     if(!videoEnabled()||!uuid(b.id)||!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
+     const [order]=await sql`SELECT id,thanks_sent_at FROM public.umapi_demo_support_orders WHERE id=${b.id} AND horse=${b.horse} AND status='paid' AND gift_kind='bouquet'`;
+     if(!order)return res.status(404).json({error:'order'});
+     if(order.thanks_sent_at)return res.status(200).json({test:true,sent:true});
+     const [slot]=await sql`SELECT pathname,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${b.horse} AND private_support=true AND state='reserved'`;
+     if(!slot)return res.status(409).json({error:'video_reservation'});
+     const {head}=await import('@vercel/blob');const meta=await head(slot.pathname);
+     if(!validVideo(meta,slot.pathname)||meta.contentType!==slot.media_type||meta.size>slot.reserved_bytes)return res.status(400).json({error:'video_invalid'});
+     const [saved]=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${b.horse} AND private_support=true AND state='reserved' AND pathname=${slot.pathname} RETURNING pathname) UPDATE public.umapi_demo_support_orders SET thanks_video_path=claim.pathname,thanks_sent_at=now() FROM claim WHERE id=${b.id} AND horse=${b.horse} AND status='paid' AND gift_kind='bouquet' AND thanks_video_path='' RETURNING id`;
+     if(!saved){const [sent]=await sql`SELECT id FROM public.umapi_demo_support_orders WHERE id=${b.id} AND horse=${b.horse} AND thanks_sent_at IS NOT NULL`;if(!sent)return res.status(409).json({error:'video_reservation'});}
+     return res.status(200).json({test:true,sent:true});
+    }
     if(!supportEnabled())return res.status(503).json({error:'test_not_configured'});
     if(!uuid(b.id))return res.status(400).json({error:'input'});
     if(b.action==='supportCreate'){
-     if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||!Number.isInteger(b.quantity)||b.quantity<1||b.quantity>10)return res.status(400).json({error:'input'});
-     await sql`INSERT INTO public.umapi_demo_support_orders(id,user_id,horse,quantity,amount) SELECT ${b.id},${id},${b.horse},${b.quantity},${b.quantity*SUPPORT_PRICE} WHERE (SELECT count(*) FROM public.umapi_demo_support_orders WHERE user_id=${id} AND created_at>now()-interval '1 hour')<20 ON CONFLICT DO NOTHING`;
-     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,stripe_session,status,created_at FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
-     if(!row||row.horse!==b.horse||Number(row.quantity)!==b.quantity)return res.status(409).json({error:'order'});
+     const kind=b.gift??'carrot',amount=giftAmount(kind,b.quantity);if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||amount===null)return res.status(400).json({error:'input'});
+     await sql`INSERT INTO public.umapi_demo_support_orders(id,user_id,horse,quantity,amount,gift_kind) SELECT ${b.id},${id},${b.horse},${b.quantity},${amount},${kind} WHERE (SELECT count(*) FROM public.umapi_demo_support_orders WHERE user_id=${id} AND created_at>now()-interval '1 hour')<20 ON CONFLICT DO NOTHING`;
+     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status,created_at FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
+     if(!row||row.horse!==b.horse||Number(row.quantity)!==b.quantity||row.gift_kind!==kind||Number(row.amount)!==amount)return res.status(409).json({error:'order'});
      if(row.status!=='pending')return res.status(200).json({test:true,orderId:row.id,verify:true});
      if(!row.stripe_session&&Date.now()-Date.parse(row.created_at)>23*3600000)return res.status(409).json({error:'order_expired'});
-     const form={'mode':'payment','allowed_payment_method_types[0]':'card','locale':'ja','client_reference_id':row.id,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'line_items[0][quantity]':String(row.quantity),'line_items[0][price_data][currency]':'jpy','line_items[0][price_data][unit_amount]':String(SUPPORT_PRICE),'line_items[0][price_data][product_data][name]':'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'へのにんじん','success_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=return','cancel_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=cancel'};
+     const form={'mode':'payment','allowed_payment_method_types[0]':'card','locale':'ja','client_reference_id':row.id,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'metadata[gift_kind]':row.gift_kind,'line_items[0][quantity]':String(row.quantity),'line_items[0][price_data][currency]':'jpy','line_items[0][price_data][unit_amount]':String(SUPPORT_GIFTS[row.gift_kind].price),'line_items[0][price_data][product_data][name]':'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'への'+SUPPORT_GIFTS[row.gift_kind].name,'success_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=return','cancel_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=cancel'};
      const session=row.stripe_session?await stripeTest('/'+encodeURIComponent(row.stripe_session)):await stripeTest('',form,'umapi-demo-support-'+row.id);
      if(!validSupportSession(session,row))throw Error('stripe_mismatch');
      const linked=await sql`UPDATE public.umapi_demo_support_orders SET stripe_session=${session.id} WHERE id=${row.id} AND user_id=${id} AND (stripe_session IS NULL OR stripe_session=${session.id}) RETURNING id`;if(!linked.length)throw Error('stripe_link');
@@ -276,9 +302,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      const url=supportCheckoutUrl(session);if(!url)throw Error('stripe_url');
      return res.status(200).json({test:true,orderId:row.id,url});
     }
-    const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
+    const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
     if(!row)return res.status(404).json({error:'order'});
-    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount});
+    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
     let session=await stripeTest('/'+encodeURIComponent(row.stripe_session));if(!validSupportSession(session,row))throw Error('stripe_mismatch');
     if(b.action==='supportCancel'&&session.status==='open'){
      // Only Stripe can close a payable session; a concurrent payment always takes precedence.
@@ -288,7 +314,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     const status=session.status==='complete'&&session.payment_status==='paid'?'paid':session.status==='expired'?'expired':'pending';
     const [saved]=await sql`UPDATE public.umapi_demo_support_orders SET status=CASE WHEN status='paid' OR ${status}='paid' THEN 'paid' WHEN status='expired' OR ${status}='expired' THEN 'expired' ELSE 'pending' END,paid_at=CASE WHEN ${status}='paid' THEN COALESCE(paid_at,now()) ELSE paid_at END WHERE id=${row.id} AND user_id=${id} RETURNING status`;
-    return res.status(200).json({test:true,status:saved.status,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount});
+    return res.status(200).json({test:true,status:saved.status,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
    }
    if(b.action==='edit')return res.status(403).json({error:'editing_disabled'});
    if(b.action==='videoPosters'){
@@ -375,11 +401,11 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      const old=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND video_path<>'' AND post_kind=${kind}`;
      if(old.length)inserted=old;
      else{
-      const [slot]=await sql`SELECT pathname,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved'`;
+      const [slot]=await sql`SELECT pathname,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND private_support=false`;
       if(!slot)return res.status(409).json({error:'video_reservation'});
       const {head}=await import('@vercel/blob');const meta=await head(slot.pathname);
       if(!validVideo(meta,slot.pathname)||meta.contentType!==slot.media_type||meta.size>slot.reserved_bytes)return res.status(400).json({error:'video_invalid'});
-      inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,video_poster,managed_horse,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${poster},${managedHorse},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
+      inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND private_support=false AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,video_poster,managed_horse,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${poster},${managedHorse},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
      }
     }else inserted=await sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,extra_photos,managed_horse,post_kind,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},${photo},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(extras)}::jsonb)),${managedHorse},${kind},CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END WHERE (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots WHERE post_id=${b.id}) ON CONFLICT DO NOTHING RETURNING id`;
     createdId=b.id;
