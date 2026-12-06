@@ -20,6 +20,28 @@ async function accountRequest(path,body,startupToken){
  if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';const error=Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));error.apiCode=typeof info.error==='string'?info.error:'';throw error;}
  return response.json();
 }
+let videoSession=null;
+async function prepareVideoSession(account){
+ if(window.umapiAccount!==account||account?.state!=='member')throw Error('session');
+ if(videoSession?.account===account&&(videoSession.pending||videoSession.expiresAt>Date.now()+30000))return videoSession.pending||videoSession.expiresAt;
+ const state={account,expiresAt:0,pending:null};videoSession=state;
+ state.pending=accountRequest('/api/posts',{action:'videoSession'}).then(data=>{if(videoSession!==state||window.umapiAccount!==account||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())throw Error('session');state.expiresAt=data.expiresAt;return state.expiresAt;}).finally(()=>{state.pending=null;});return state.pending;
+}
+const streamVideoUrl=id=>'/api/posts?video='+encodeURIComponent(id)+'&stream=1';
+async function fetchFullVideo(id,signal,token){const jwt=await (token||tokenPending||obtainAccountToken());if(signal.aborted)throw Error('aborted');const response=await fetch('/api/posts?video='+encodeURIComponent(id),{headers:{Authorization:'Bearer '+jwt},cache:'no-store',signal});if(!response.ok||!isPhoneVideoResponse(response))throw Error('video');const file=await response.blob();if(!file.size||file.size>PHONE_VIDEO_MAX||signal.aborted)throw Error('video');return file;}
+// Native playback can request ranges before the full original file arrives. Fall back once.
+async function attachDialogVideo(v,id,account,signal,current,status,mayPlay=()=>true){
+ let objectUrl='',fallback=false,disposed=false;const live=()=>!disposed&&!signal.aborted&&current()&&window.umapiAccount===account;
+ function cleanup(){disposed=true;v.removeEventListener('error',onError);v.removeEventListener('playing',onPlaying);v.removeEventListener('timeupdate',renew);v.pause();v.removeAttribute('src');v.load();if(objectUrl)URL.revokeObjectURL(objectUrl);}
+ signal.addEventListener('abort',cleanup,{once:true});
+ function onPlaying(){if(live())status('');}
+ function renew(){if(live()&&!fallback&&!v.paused&&videoSession?.expiresAt<Date.now()+30000)void prepareVideoSession(account).catch(()=>{});}
+ function attempt(){if(live()&&mayPlay()&&!document.hidden)v.play().catch(()=>{});}
+ async function full(){if(!live()||fallback)return;fallback=true;v.pause();v.removeAttribute('src');v.load();status('動画を読み込み中…');try{const file=await fetchFullVideo(id,signal);if(!live())return;objectUrl=URL.createObjectURL(file);v.src=objectUrl;status('再生ボタンを押してください。');attempt();}catch{if(live())status('動画を読み込めませんでした。開き直してください。');}}
+ function onError(){if(!live()||!v.error)return;if(!fallback)void full();else status('この端末で動画を再生できません。');}
+ v.addEventListener('playing',onPlaying);v.addEventListener('error',onError);v.addEventListener('timeupdate',renew);
+ try{await prepareVideoSession(account);if(!live())return;v.preload='auto';v.src=streamVideoUrl(id);status('再生ボタンを押してください。');attempt();}catch{if(live())await full();}
+}
 async function favoritesRequest(body){const data=await accountRequest('/api/favorites',body);if(!Array.isArray(data.favorites))throw Error('favorites');return data;}
 async function profileRequest(body){const data=await accountRequest('/api/profile',body);if(typeof data.profile?.bio!=='string'||typeof data.profile?.photo!=='string')throw Error('profile');return data.profile;}
 const safePhoto=value=>typeof value==='string'&&value.length<=180000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
@@ -170,7 +192,7 @@ function mountReels(app){
  const sizes=new Map(managerMediaRows(account).map(p=>[p.id,Number(p.video_bytes)||0]));const PREFETCH_MAX=20000000,REUSE_MS=60000;
  const canPrefetch=i=>{const n=sizes.get(slides[i]?.dataset.reelId),c=navigator.connection;return n>0&&n<=PREFETCH_MAX&&!c?.saveData&&!['slow-2g','2g','3g'].includes(c?.effectiveType);};
  const player=slides[0].querySelector('video');const labels=slides.map(slide=>slide.querySelector('video').getAttribute('aria-label'));for(const slide of slides.slice(1))slide.querySelector('video').remove();
- let active=-1,disposed=false,muted=resume?.muted??false,userPaused=false,frame=0,tokenTask=null,revision=0;const failed=new Set();
+ let active=-1,disposed=false,muted=resume?.muted??false,userPaused=false,frame=0,tokenTask=null,revision=0;const failed=new Set(),fullOnly=new Set();
  const alive=()=>!disposed&&root.isConnected&&window.umapiAccount===account;
  // Keep completed data only during a render of the same account and currently visible reel list.
  for(const item of resume?.files||[]){const i=slides.findIndex(slide=>slide.dataset.reelId===item.id);if(i>=0&&Date.now()-item.loadedAt<REUSE_MS)cache.set(i,{abort:new AbortController(),url:URL.createObjectURL(item.file),file:item.file,loadedAt:item.loadedAt});}
@@ -179,36 +201,35 @@ function mountReels(app){
  const el=(i,k)=>slides[i]?.querySelector('[data-reel-'+k+']');
  const setStatus=(i,message,retry=false)=>{const status=el(i,'status'),button=el(i,'retry');if(status){status.textContent=message;status.hidden=!message;}if(button)button.hidden=!retry;};
  const paint=()=>{if(active<0)return;const v=vid(active);el(active,'toggle').textContent=userPaused||v.paused?'再生':'一時停止';el(active,'sound').textContent=muted?'音声オン':'音声オフ';};
- function evict(i){const entry=cache.get(i);if(!entry)return;cache.delete(i);entry.abort.abort();if(entry.url){if(player.getAttribute('src')===entry.url){player.pause();player.removeAttribute('src');player.load();}URL.revokeObjectURL(entry.url);}}
+ function evict(i){const entry=cache.get(i);if(!entry)return;cache.delete(i);entry.abort.abort();if(entry.url){if(player.getAttribute('src')===entry.url){player.pause();player.removeAttribute('src');player.load();}if(entry.file)URL.revokeObjectURL(entry.url);}}
  function token(){if(!tokenTask)tokenTask=(tokenPending||obtainAccountToken()).finally(()=>{tokenTask=null;});return tokenTask;}
  async function play(i){
   if(!alive()||document.hidden||active!==i||userPaused)return;
   const v=vid(i),entry=cache.get(i);if(!entry?.url)return;
   v.muted=muted;v.playsInline=true;const rev=revision;
   try{await v.play();if(revision!==rev)return;if(!alive()||active!==i||document.hidden||userPaused){v.pause();return;}setStatus(i,'');}
-  catch{if(revision===rev&&alive()&&active===i&&!document.hidden&&!userPaused){userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
+  catch(e){if(revision===rev&&alive()&&active===i&&!document.hidden&&!userPaused){if(entry.streaming&&e?.name==='NotSupportedError'){fallbackStream(i);return;}if(e?.name==='AbortError')return;userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
   paint();
  }
  function load(i,prefetch=false){
   if(!alive()||document.hidden||i<0||i>=slides.length||(prefetch&&!canPrefetch(i)))return;
   if(failed.has(i)){if(i===active)setStatus(i,'動画を読み込めませんでした。',true);return;}
-  let old=cache.get(i);if(old?.url&&Date.now()-old.loadedAt>=REUSE_MS&&player.getAttribute('src')!==old.url){evict(i);old=null;}if(old){if(old.url&&active===i){if(!vid(i).getAttribute('src'))attach(i,old);void play(i);}return;}
-  const entry={abort:new AbortController(),url:'',file:null,loadedAt:0};cache.set(i,entry);
+  let old=cache.get(i);if(old?.url&&Date.now()-old.loadedAt>=REUSE_MS&&player.getAttribute('src')!==old.url){evict(i);old=null;}if(old&&!old.url&&old.prefetch&&!prefetch&&active===i){evict(i);old=null;}if(old){if(old.url&&active===i){if(!vid(i).getAttribute('src'))attach(i,old);void play(i);}return;}
+  const entry={abort:new AbortController(),url:'',file:null,loadedAt:0,prefetch,streaming:false};cache.set(i,entry);
   if(i===active)setStatus(i,'動画を読み込んでいます…');
   (async()=>{try{
-   const jwt=await token();if(entry.abort.signal.aborted||!alive())return;
-   const reply=await fetch('/api/posts?video='+encodeURIComponent(slides[i].dataset.reelId),{headers:{Authorization:'Bearer '+jwt},cache:'no-store',signal:entry.abort.signal});
-   if(!reply.ok||!isPhoneVideoResponse(reply))throw Error('video');
-   const file=await reply.blob();if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;
-   if(!file.size||file.size>PHONE_VIDEO_MAX)throw Error('video');
+   const id=slides[i].dataset.reelId;
+   if(!prefetch&&!fullOnly.has(i)){try{await prepareVideoSession(account);if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;entry.streaming=true;entry.loadedAt=Date.now();entry.url=streamVideoUrl(id);if(active===i){attach(i,entry);void play(i);}return;}catch{fullOnly.add(i);}}
+   const file=await fetchFullVideo(id,entry.abort.signal,token());if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;
    entry.file=file;entry.loadedAt=Date.now();entry.url=URL.createObjectURL(file);
    if(active===i){attach(i,entry);void play(i);}
   }catch{if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;cache.delete(i);failed.add(i);if(active===i)setStatus(i,'動画を読み込めませんでした。',true);}})();
  }
+ function fallbackStream(i){if(i!==active||!cache.get(i)?.streaming)return;fullOnly.add(i);evict(i);failed.delete(i);load(i);}
  function attach(i,entry){
   const state=restore;restore=null;
   if(state?.id===slides[i].dataset.reelId&&state.time>0){const expected=entry.url;player.addEventListener('loadedmetadata',()=>{if(alive()&&active===i&&player.getAttribute('src')===expected){try{player.currentTime=Math.min(state.time,Number.isFinite(player.duration)?Math.max(0,player.duration-.1):state.time);}catch{}}},{once:true});}
-  player.src=entry.url;
+  player.preload=entry.streaming?'auto':'none';player.src=entry.url;
   if(userPaused)setStatus(i,'');
  }
  function select(i){
@@ -222,15 +243,16 @@ function mountReels(app){
  function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
  function move(i){if(i<0||i>=slides.length)return;root.scrollTo({top:slides[i].offsetTop-slides[0].offsetTop,behavior:'auto'});select(i);}
  player.muted=muted;player.playsInline=true;
- player.addEventListener('playing',()=>{const i=active;if(i>=0&&alive()&&!document.hidden&&!userPaused)load(i+1,true);});
+ player.addEventListener('playing',()=>{const i=active;if(i>=0&&alive()&&!document.hidden&&!userPaused){setStatus(i,'');load(i+1,true);}});
+ player.addEventListener('timeupdate',()=>{if(active>=0&&alive()&&!document.hidden&&!userPaused&&cache.get(active)?.streaming&&videoSession?.expiresAt<Date.now()+30000)void prepareVideoSession(account).catch(()=>{});});
  player.addEventListener('ended',()=>{const i=active;if(i<0||!alive()||document.hidden||userPaused)return;player.currentTime=0;void play(i);});
  player.addEventListener('play',()=>{if(active<0||document.hidden||!alive())player.pause();else{setStatus(active,'');paint();}});
  player.addEventListener('pause',()=>{if(active>=0)paint();});
- player.addEventListener('error',()=>{const i=active;if(i>=0&&alive()&&cache.get(i)?.url&&player.error){evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
+ player.addEventListener('error',()=>{const i=active;if(i>=0&&alive()&&cache.get(i)?.url&&player.error){if(cache.get(i).streaming){fallbackStream(i);return;}evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
  slides.forEach((slide,i)=>{
   el(i,'toggle').onclick=()=>{if(active!==i)return;if(userPaused||player.paused){userPaused=false;if(!cache.get(i)?.url)load(i);else void play(i);}else{userPaused=true;player.pause();}paint();};
   el(i,'sound').onclick=()=>{if(active!==i)return;muted=!muted;player.muted=muted;if(!userPaused)void play(i);paint();};
-  el(i,'retry').onclick=()=>{if(active!==i)return;evict(i);failed.delete(i);userPaused=false;load(i);};
+  el(i,'retry').onclick=()=>{if(active!==i)return;evict(i);failed.delete(i);fullOnly.delete(i);userPaused=false;load(i);};
  });
  root.addEventListener('scroll',schedule,{passive:true});
  root.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp','PageDown','PageUp'].includes(e.key)&&e.target===root){e.preventDefault();move(active+(e.key==='ArrowDown'||e.key==='PageDown'?1:-1));}});
@@ -262,8 +284,8 @@ window.umapiOpenStory=async function(horse,targetId){
     q('media').innerHTML='<button type="button" id="st-play" style="min-height:220px;background:#263d32;color:white;border-radius:12px;font:inherit">▶ 動画を再生</button>';
     q('status').textContent='タップすると動画を読み込みます。';
     q('play').onclick=async()=>{q('play').disabled=true;q('status').textContent='動画を読み込み中…';abort=new AbortController();const signal=abort.signal;
-     try{const token=await obtainAccountToken();if(signal.aborted)return;const reply=await fetch('/api/posts?video='+encodeURIComponent(row.id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal});if(!reply.ok||!isPhoneVideoResponse(reply))throw Error('video');const file=await reply.blob();if(!current()||revision!==rev||signal.aborted)return;if(!file.size||file.size>PHONE_VIDEO_MAX||!storyActive(row))throw Error('video');url=URL.createObjectURL(file);const v=document.createElement('video');v.controls=true;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='none';v.style.cssText='width:100%;max-height:65dvh;border-radius:12px;background:#111';v.src=url;q('media').replaceChildren(v);q('status').textContent='再生ボタンを押してください。';v.addEventListener('play',()=>q('status').textContent='',{once:true});v.addEventListener('error',()=>q('status').textContent='動画を再生できません。',{once:true});if(!document.hidden&&!document.querySelector('dialog[open]:not(#umapi-story-player)'))v.play().catch(()=>{});}
-     catch{if(current()&&revision===rev&&!signal.aborted){q('status').textContent='再生できませんでした。再試行してください。';const b=q('play');if(b)b.disabled=false;}}
+     const v=document.createElement('video');v.controls=true;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='auto';v.style.cssText='width:100%;max-height:65dvh;border-radius:12px;background:#111';q('media').replaceChildren(v);
+     await attachDialogVideo(v,row.id,a,signal,()=>current()&&revision===rev&&storyActive(row),message=>{if(current()&&revision===rev)q('status').textContent=message;},()=>!document.querySelector('dialog[open]:not(#umapi-story-player)'));
     };
    }else{
     const data=await accountRequest('/api/posts',{action:'photos',ids:[row.id]});if(!current()||revision!==rev)return;
@@ -290,14 +312,7 @@ async function openPostVideo(postId){
  const cleanup=()=>{abort.abort();v.pause();v.removeAttribute('src');v.load();if(url)URL.revokeObjectURL(url);d.remove();};
  d.querySelector('button').onclick=()=>d.close();d.addEventListener('close',cleanup,{once:true});
  document.body.append(d);d.showModal();
- try{const token=await obtainAccountToken();if(abort.signal.aborted)return;
- const response=await fetch('/api/posts?video='+encodeURIComponent(postId),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:abort.signal});
- if(!response.ok||!isPhoneVideoResponse(response))throw Error('video');
- const data=await response.blob();if(abort.signal.aborted)return;
- if(window.umapiAccount!==a||data.size<1||data.size>PHONE_VIDEO_MAX)throw Error('video');
- url=URL.createObjectURL(data);v.src=url;v.style.display='block';status.textContent='再生ボタンを押してください。';v.addEventListener('play',()=>status.textContent='',{once:true});v.play().catch(()=>{});
- v.addEventListener('error',()=>status.textContent='この動画を再生できません。',{once:true});
- }catch{if(!abort.signal.aborted)status.textContent='動画を読み込めませんでした。閉じて再試行してください。';}
+ v.style.display='block';await attachDialogVideo(v,postId,a,abort.signal,()=>d.open&&d.isConnected,message=>{status.textContent=message;});
 }
 document.addEventListener('click',e=>{const b=e.target.closest?.('[data-play-video]');if(b)void openPostVideo(b.dataset.playVideo);});
 function postPhotos(p){return [p?.photo,...(Array.isArray(p?.extra_photos)?p.extra_photos:[])].slice(0,4).map(postPhoto).filter(Boolean);}
