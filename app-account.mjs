@@ -884,7 +884,7 @@ window.umapiManagerEntry=function(){
  const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
-function renderOwnerDashboard(body,data,loadAudience,loadBehavior){
+function renderOwnerDashboard(body,data,loadAudience,loadBehavior,loadTrend){
  const keys=['orders','quantity','gross','horseAmount','estimatedFee','platformGross','platformNet'];
  const valid=p=>p&&keys.every(k=>Number.isSafeInteger(p[k])&&p[k]>=0)&&p.gross===p.horseAmount+p.platformGross&&p.platformGross===p.estimatedFee+p.platformNet;
  if(data?.test!==true||data.estimate!==true||!['month','all'].every(k=>valid(data[k]?.total)&&Object.keys(horseNames).every(h=>valid(data[k]?.horses?.[h]))&&Object.keys(supportGifts).every(g=>valid(data[k]?.gifts?.[g])))||!['verified_members','month_posts','month_posters','month_supporters'].every(k=>Number.isSafeInteger(Number(data.metrics?.[k]))&&Number(data.metrics[k])>=0))throw Error('owner_data');
@@ -899,6 +899,7 @@ function renderOwnerDashboard(body,data,loadAudience,loadBehavior){
  function draw(period){
   for(const [k,b] of Object.entries(buttons)){b.className='btn '+(k===period?'primary':'soft');b.setAttribute('aria-pressed',String(k===period));}
   const p=data[period],t=p.total;content.replaceChildren();const top=grid();top.append(tile('支援総額',money(t.gross),num(t.orders)+'件の決済完了'),tile('うまぴ取り分（試算）',money(t.platformNet),'決済費用控除後・運営費控除前'),tile('馬側還元予定（試算）',money(t.horseAmount),'全頭合計'),tile('推定決済手数料',money(t.estimatedFee),'うまぴ負担'));content.append(top,line('サービス手数料（控除前）',money(t.platformGross)));
+  const trends=section('日別・曜日別の支援実績');content.append(trends);if(typeof loadTrend==='function')loadTrend(trends);
   const horses=section('馬ごとの支援・還元額');for(const [h,v] of Object.entries(p.horses)){const card=make('div',undefined,'border:1px solid #dfe8e1;border-radius:12px;padding:10px;margin:8px 0');card.append(make('b',horseNames[h]),line('支援総額',money(v.gross)),line('馬側還元予定（試算）',money(v.horseAmount)),line('うまぴ取り分（試算）',money(v.platformNet)),make('small',num(v.orders)+'件の決済完了','color:#63716a'));horses.append(card);}content.append(horses);
   const gifts=section('ギフト別の実績');for(const [k,v] of Object.entries(p.gifts)){const g=supportGifts[k];gifts.append(line(g.icon+' '+g.name,money(v.gross)),make('small',num(v.orders)+'件 / '+num(v.quantity)+'個','display:block;color:#63716a;margin-bottom:8px'));}content.append(gifts);
   const activity=section('利用状況（今月・現在）'),stats=grid();stats.append(tile('認証済み登録者',num(data.metrics.verified_members),'現在の人数'),tile('今月の投稿者',num(data.metrics.month_posters),'投稿した会員数'),tile('今月の投稿',num(data.metrics.month_posts),'現存する投稿数'),tile('今月の支援者',num(data.metrics.month_supporters),'決済完了した人数'));activity.append(stats,make('small','投稿者数はログイン利用者数ではありません。削除済み投稿・サンプル投稿は除外。','color:#63716a;line-height:1.6'));content.append(activity);
@@ -954,11 +955,49 @@ function renderBehavior(panel,data){
  for(const [horse,label] of Object.entries(horseNames)){const box=make('div',undefined,'border:1px solid #dfe8e1;border-radius:10px;padding:10px;margin:8px 0');box.append(make('b',label));for(const kind of ['reel','story']){const row=data.media.find(r=>r.horse===horse&&r.kind===kind);const n=row&&validCount(row.daily_views)?row.daily_views:0,v=row&&validCount(row.viewers)?row.viewers:0;box.append(make('p',(kind==='reel'?'リール':'ストーリー')+'：'+fmt(n)+'閲覧 / '+fmt(v)+'人','font-size:13px;margin:7px 0'));}panel.append(box);}
  panel.append(make('small','閲覧は同一会員・同一投稿・同一種類・同一日につき1回。リールは再生開始、ストーリーは写真表示または動画再生開始で記録。滞在時間や総再生回数ではありません。1週間後も利用している割合は初回計測日からちょうど7日後に利用した人の割合（7日間の観測が完了した直近対象者）。通信失敗や短時間の離脱で記録されない場合があります。','display:block;font-size:11px;color:#63716a;line-height:1.65'));
 }
+function mountOwnerSupportTrend(panel,request,live){
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const fmt=n=>Number(n).toLocaleString('ja-JP'),money=n=>'¥'+fmt(n),dayNames=['月','火','水','木','金','土','日'];
+ function select(label,options){const box=make('label',label,'display:block;font-size:12px;font-weight:600;min-width:0');const el=make('select',undefined,'width:100%;font:inherit;font-size:16px;padding:8px 5px;border:1px solid #ccd6cf;border-radius:9px;background:white;margin:5px 0');el.setAttribute('aria-label',label);for(const [v,t] of options){const o=make('option',t);o.value=v;el.append(o);}box.append(el);return [box,el];}
+ const filters=make('div',undefined,'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0');
+ const [periodBox,period]=select('集計期間',[['7','直近7日間'],['30','直近30日間'],['90','直近90日間']]);period.value='30';
+ const [horseBox,horse]=select('馬',[['all','全頭'],...Object.entries(horseNames)]);
+ const [giftBox,gift]=select('ギフト',[['all','すべて'],...Object.entries(supportGifts).map(([k,g])=>[k,g.name])]);filters.append(periodBox,horseBox,giftBox);
+ const detail=make('div');detail.setAttribute('aria-live','polite');panel.append(make('p','日本時間の決済完了日で集計。未払い・キャンセルは含めません。期間は上部の今月／累計とは独立しています。','font-size:12px;color:#63716a;line-height:1.65'),filters,detail);
+ let revision=0,mode='daily',metric='gross',data=null;
+ const metricLabels={gross:'支援総額',horseAmount:'馬側還元額（試算）',platformNet:'うまぴ取り分（試算）',orders:'購入件数',quantity:'ギフト個数'};
+ function draw(){
+  if(!data)return;detail.replaceChildren();const buttons=make('div',undefined,'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0');
+  for(const [key,label] of [['daily','日別'],['weekday','曜日別']]){const b=make('button',label);b.type='button';b.className='btn '+(mode===key?'primary':'soft');b.setAttribute('aria-pressed',String(mode===key));b.onclick=()=>{mode=key;draw();};buttons.append(b);}
+  const [metricBox,m]=select('表示する項目',Object.entries(metricLabels));m.value=metric;m.onchange=()=>{metric=m.value;draw();};detail.append(buttons,metricBox);
+  const value=n=>metric==='orders'?fmt(n)+'件':metric==='quantity'?fmt(n)+'個':money(n);
+  detail.append(make('p','期間合計：'+value(data.total[metric]),'font-size:17px;font-weight:700;margin:10px 0'));
+  const rows=mode==='daily'?data.daily:data.weekdays;const max=Math.max(1,...rows.map(r=>r[metric]));
+  for(const r of rows){
+   const label=mode==='daily'?r.day.slice(5).replace('-','/')+'（'+dayNames[r.weekday-1]+'）'+(r.day===data.today?' 今日':''):dayNames[r.weekday-1]+'曜日';
+   const card=make('div',undefined,'padding:8px 0;border-bottom:1px solid #edf0ed');
+   const line=make('div',undefined,'display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px');line.append(make('span',label),make('b',value(r[metric]),'white-space:nowrap'));card.append(line);
+   const track=make('div',undefined,'height:8px;background:#edf1ed;border-radius:4px;margin:5px 0');track.append(make('div',undefined,'height:8px;background:#548568;border-radius:4px;width:'+r[metric]/max*100+'%'));card.append(track);
+   if(mode==='weekday')card.append(make('small','対象 '+r.days+'日'+(r.completeDays<r.days?'（今日を含む）':'')+' ／ 1日平均支援額 '+(r.averageGross===null?'—':money(r.averageGross)),'color:#63716a;font-size:11px'));
+   detail.append(card);
+  }
+  detail.append(make('small','今日の金額は途中経過です。曜日別の1日平均支援額は今日を除く完了日（支援0円の日も含む）の平均です。決済費用3.6％・還元率75％は仮設定。返金や運営費は未反映。','display:block;font-size:11px;color:#63716a;line-height:1.65;margin-top:10px'));
+ }
+ async function load(){
+  const seq=++revision;data=null;detail.replaceChildren(make('p','支援実績を取得中…'));
+  try{const p=period.value,h=horse.value,g=gift.value;const r=await request({action:'ownerSupportTrend',period:p,horse:h,gift:g});if(!live()||!panel.isConnected||seq!==revision)return;
+   const valid=x=>Object.keys(metricLabels).every(k=>Number.isSafeInteger(x?.[k])&&x[k]>=0);
+   if(r?.test!==true||r.estimate!==true||r.period!==p||r.horse!==h||r.gift!==g||!valid(r.total)||!Array.isArray(r.daily)||r.daily.length!==Number(p)||!r.daily.every(x=>valid(x)&&/^\d{4}-\d{2}-\d{2}$/.test(x.day)&&Number.isInteger(x.weekday)&&x.weekday>=1&&x.weekday<=7)||!Array.isArray(r.weekdays)||r.weekdays.length!==7||!r.weekdays.every(x=>valid(x)&&Number.isInteger(x.weekday)&&x.weekday>=1&&x.weekday<=7&&Number.isInteger(x.days)&&Number.isInteger(x.completeDays)&&(x.averageGross===null||Number.isSafeInteger(x.averageGross))))throw Error('trend_data');
+   data=r;draw();
+  }catch{if(!live()||!panel.isConnected||seq!==revision)return;detail.replaceChildren(make('p','支援実績を取得できませんでした。'));const b=make('button','再試行');b.type='button';b.className='btn soft block';b.onclick=()=>void load();detail.append(b);}
+ }
+ for(const el of [period,horse,gift])el.onchange=()=>void load();void load();
+}
 async function openOwnerDashboard(){
  const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
  const ui=supportDialog('うまぴ 経営ダッシュボード');if(!ui)return;const {d,q}=ui;
  const live=()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true;let busy=false;
- async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data,async(panel,period)=>{const loading=document.createElement('p');loading.textContent='客層分析を取得中…';panel.append(loading);try{const audience=await accountRequest('/api/posts',{action:'ownerAudience',period});if(!live()||!panel.isConnected)return;loading.remove();renderAudience(panel,audience,period);}catch{if(live()&&panel.isConnected)loading.textContent='客層分析を取得できませんでした。最新情報に更新してください。';}},async panel=>{const loading=document.createElement('p');loading.textContent='行動分析を取得中…';panel.append(loading);try{const behavior=await accountRequest('/api/posts',{action:'ownerBehavior'});if(!live()||!panel.isConnected)return;loading.remove();renderBehavior(panel,behavior);}catch{if(live()&&panel.isConnected)loading.textContent='行動分析を取得できませんでした。最新情報に更新してください。';}});q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
+ async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data,async(panel,period)=>{const loading=document.createElement('p');loading.textContent='客層分析を取得中…';panel.append(loading);try{const audience=await accountRequest('/api/posts',{action:'ownerAudience',period});if(!live()||!panel.isConnected)return;loading.remove();renderAudience(panel,audience,period);}catch{if(live()&&panel.isConnected)loading.textContent='客層分析を取得できませんでした。最新情報に更新してください。';}},async panel=>{const loading=document.createElement('p');loading.textContent='行動分析を取得中…';panel.append(loading);try{const behavior=await accountRequest('/api/posts',{action:'ownerBehavior'});if(!live()||!panel.isConnected)return;loading.remove();renderBehavior(panel,behavior);}catch{if(live()&&panel.isConnected)loading.textContent='行動分析を取得できませんでした。最新情報に更新してください。';}},panel=>mountOwnerSupportTrend(panel,body=>accountRequest('/api/posts',body),live));q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
  await load();
 }
 function managerPublishButtons(p){
