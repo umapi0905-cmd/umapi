@@ -167,15 +167,20 @@ function mountReels(app){
  previous?.dispose();activeReels=null;if(!root)return;
  const account=window.umapiAccount,slides=Array.from(root.querySelectorAll('[data-reel-id]')),cache=new Map();
  if(!slides.length)return;
+ const sizes=new Map(managerMediaRows(account).map(p=>[p.id,Number(p.video_bytes)||0]));const PREFETCH_MAX=20000000,REUSE_MS=60000;
+ const canPrefetch=i=>{const n=sizes.get(slides[i]?.dataset.reelId),c=navigator.connection;return n>0&&n<=PREFETCH_MAX&&!c?.saveData&&!['slow-2g','2g','3g'].includes(c?.effectiveType);};
  const player=slides[0].querySelector('video');const labels=slides.map(slide=>slide.querySelector('video').getAttribute('aria-label'));for(const slide of slides.slice(1))slide.querySelector('video').remove();
  let active=-1,disposed=false,muted=resume?.muted??false,userPaused=false,frame=0,tokenTask=null,revision=0;const failed=new Set();
  const alive=()=>!disposed&&root.isConnected&&window.umapiAccount===account;
+ // Keep completed data only during a render of the same account and currently visible reel list.
+ for(const item of resume?.files||[]){const i=slides.findIndex(slide=>slide.dataset.reelId===item.id);if(i>=0&&Date.now()-item.loadedAt<REUSE_MS)cache.set(i,{abort:new AbortController(),url:URL.createObjectURL(item.file),file:item.file,loadedAt:item.loadedAt});}
+ let restore=resume?.id?resume:null;
  const vid=()=>player;
  const el=(i,k)=>slides[i]?.querySelector('[data-reel-'+k+']');
  const setStatus=(i,message,retry=false)=>{const status=el(i,'status'),button=el(i,'retry');if(status){status.textContent=message;status.hidden=!message;}if(button)button.hidden=!retry;};
  const paint=()=>{if(active<0)return;const v=vid(active);el(active,'toggle').textContent=userPaused||v.paused?'再生':'一時停止';el(active,'sound').textContent=muted?'音声オン':'音声オフ';};
  function evict(i){const entry=cache.get(i);if(!entry)return;cache.delete(i);entry.abort.abort();if(entry.url){if(player.getAttribute('src')===entry.url){player.pause();player.removeAttribute('src');player.load();}URL.revokeObjectURL(entry.url);}}
- function token(){if(!tokenTask)tokenTask=obtainAccountToken().finally(()=>{tokenTask=null;});return tokenTask;}
+ function token(){if(!tokenTask)tokenTask=(tokenPending||obtainAccountToken()).finally(()=>{tokenTask=null;});return tokenTask;}
  async function play(i){
   if(!alive()||document.hidden||active!==i||userPaused)return;
   const v=vid(i),entry=cache.get(i);if(!entry?.url)return;
@@ -184,11 +189,11 @@ function mountReels(app){
   catch{if(revision===rev&&alive()&&active===i&&!document.hidden&&!userPaused){userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
   paint();
  }
- function load(i){
-  if(!alive()||document.hidden||i<0||i>=slides.length)return;
+ function load(i,prefetch=false){
+  if(!alive()||document.hidden||i<0||i>=slides.length||(prefetch&&!canPrefetch(i)))return;
   if(failed.has(i)){if(i===active)setStatus(i,'動画を読み込めませんでした。',true);return;}
-  const old=cache.get(i);if(old){if(old.url&&active===i){if(!vid(i).getAttribute('src'))vid(i).src=old.url;void play(i);}return;}
-  const entry={abort:new AbortController(),url:''};cache.set(i,entry);
+  let old=cache.get(i);if(old?.url&&Date.now()-old.loadedAt>=REUSE_MS&&player.getAttribute('src')!==old.url){evict(i);old=null;}if(old){if(old.url&&active===i){if(!vid(i).getAttribute('src'))attach(i,old);void play(i);}return;}
+  const entry={abort:new AbortController(),url:'',file:null,loadedAt:0};cache.set(i,entry);
   if(i===active)setStatus(i,'動画を読み込んでいます…');
   (async()=>{try{
    const jwt=await token();if(entry.abort.signal.aborted||!alive())return;
@@ -196,14 +201,20 @@ function mountReels(app){
    if(!reply.ok||!isPhoneVideoResponse(reply))throw Error('video');
    const file=await reply.blob();if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;
    if(!file.size||file.size>PHONE_VIDEO_MAX)throw Error('video');
-   entry.url=URL.createObjectURL(file);
-   if(active===i){vid(i).src=entry.url;void play(i);}
+   entry.file=file;entry.loadedAt=Date.now();entry.url=URL.createObjectURL(file);
+   if(active===i){attach(i,entry);void play(i);}
   }catch{if(!alive()||entry.abort.signal.aborted||cache.get(i)!==entry)return;cache.delete(i);failed.add(i);if(active===i)setStatus(i,'動画を読み込めませんでした。',true);}})();
+ }
+ function attach(i,entry){
+  const state=restore;restore=null;
+  if(state?.id===slides[i].dataset.reelId&&state.time>0){const expected=entry.url;player.addEventListener('loadedmetadata',()=>{if(alive()&&active===i&&player.getAttribute('src')===expected){try{player.currentTime=Math.min(state.time,Number.isFinite(player.duration)?Math.max(0,player.duration-.1):state.time);}catch{}}},{once:true});}
+  player.src=entry.url;
+  if(userPaused)setStatus(i,'');
  }
  function select(i){
   if(!alive()||document.hidden||i===active||i<0||i>=slides.length)return;
-  revision++;player.pause();player.removeAttribute('src');player.load();active=i;userPaused=false;player.setAttribute('aria-label',labels[i]);slides[i].prepend(player);
-  for(const j of [...cache.keys()])if(j!==i&&j!==i+1)evict(j);
+  revision++;player.pause();player.removeAttribute('src');player.load();active=i;userPaused=restore?.id===slides[i].dataset.reelId&&!!restore.paused;if(restore?.id!==slides[i].dataset.reelId)restore=null;player.setAttribute('aria-label',labels[i]);slides[i].prepend(player);
+  for(const j of [...cache.keys()]){const item=cache.get(j);if(j!==i&&j!==i+1&&!(j===i-1&&item?.file?.size<=PREFETCH_MAX&&Date.now()-item.loadedAt<REUSE_MS))evict(j);}
   setStatus(i,'動画を読み込んでいます…');load(i);paint();
  }
  function nearest(){const y=root.scrollTop;return slides.reduce((best,slide,i)=>Math.abs(slide.offsetTop-slides[0].offsetTop-y)<Math.abs(slides[best].offsetTop-slides[0].offsetTop-y)?i:best,0);}
@@ -211,13 +222,13 @@ function mountReels(app){
  function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
  function move(i){if(i<0||i>=slides.length)return;root.scrollTo({top:slides[i].offsetTop-slides[0].offsetTop,behavior:'auto'});select(i);}
  player.muted=muted;player.playsInline=true;
- player.addEventListener('timeupdate',()=>{const i=active;if(i<0||document.hidden||!alive()||userPaused)return;if(i+1<slides.length&&Number.isFinite(player.duration)&&player.duration-player.currentTime<=6&&!navigator.connection?.saveData)load(i+1);});
+ player.addEventListener('playing',()=>{const i=active;if(i>=0&&alive()&&!document.hidden&&!userPaused)load(i+1,true);});
  player.addEventListener('ended',()=>{const i=active;if(i<0||!alive()||document.hidden||userPaused)return;player.currentTime=0;void play(i);});
  player.addEventListener('play',()=>{if(active<0||document.hidden||!alive())player.pause();else{setStatus(active,'');paint();}});
  player.addEventListener('pause',()=>{if(active>=0)paint();});
  player.addEventListener('error',()=>{const i=active;if(i>=0&&alive()&&cache.get(i)?.url&&player.error){evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
  slides.forEach((slide,i)=>{
-  el(i,'toggle').onclick=()=>{if(active!==i)return;if(userPaused||player.paused){userPaused=false;if(!cache.has(i))load(i);else void play(i);}else{userPaused=true;player.pause();}paint();};
+  el(i,'toggle').onclick=()=>{if(active!==i)return;if(userPaused||player.paused){userPaused=false;if(!cache.get(i)?.url)load(i);else void play(i);}else{userPaused=true;player.pause();}paint();};
   el(i,'sound').onclick=()=>{if(active!==i)return;muted=!muted;player.muted=muted;if(!userPaused)void play(i);paint();};
   el(i,'retry').onclick=()=>{if(active!==i)return;evict(i);failed.delete(i);userPaused=false;load(i);};
  });
@@ -226,7 +237,7 @@ function mountReels(app){
  function visibility(){if(document.hidden){for(const i of [...cache.keys()])if(!cache.get(i)?.url)evict(i);if(active>=0)vid(active).pause();}else if(alive()){const i=nearest();if(i!==active)select(i);else if(active>=0&&!userPaused)load(active);}}
  document.addEventListener('visibilitychange',visibility);
  const target=account.reelTarget||resume?.id;const index=target?slides.findIndex(s=>s.dataset.reelId===target):-1;delete account.reelTarget;
- activeReels={account,snapshot:()=>({id:slides[active]?.dataset.reelId,muted}),pauseForDialog(){if(active<0||player.paused)return;userPaused=true;player.pause();paint();},dispose(){disposed=true;if(frame)cancelAnimationFrame(frame);root.removeEventListener('scroll',schedule);document.removeEventListener('visibilitychange',visibility);for(const j of [...cache.keys()])evict(j);player.pause();}};
+ activeReels={account,snapshot:()=>({id:slides[active]?.dataset.reelId,muted,paused:userPaused||player.paused,time:player.currentTime||0,files:[...cache].filter(([i,x])=>x.file&&Date.now()-x.loadedAt<REUSE_MS).map(([i,x])=>({id:slides[i].dataset.reelId,file:x.file,loadedAt:x.loadedAt}))}),pauseForDialog(){if(active<0)return;userPaused=true;player.pause();paint();},dispose(){disposed=true;if(frame)cancelAnimationFrame(frame);root.removeEventListener('scroll',schedule);document.removeEventListener('visibilitychange',visibility);for(const j of [...cache.keys()])evict(j);player.pause();}};
  requestAnimationFrame(()=>{if(alive()){root.style.height=app.clientHeight+'px';move(Math.max(index,0));}});
 }
 window.umapiOpenStory=async function(horse,targetId){
@@ -251,7 +262,7 @@ window.umapiOpenStory=async function(horse,targetId){
     q('media').innerHTML='<button type="button" id="st-play" style="min-height:220px;background:#263d32;color:white;border-radius:12px;font:inherit">▶ 動画を再生</button>';
     q('status').textContent='タップすると動画を読み込みます。';
     q('play').onclick=async()=>{q('play').disabled=true;q('status').textContent='動画を読み込み中…';abort=new AbortController();const signal=abort.signal;
-     try{const token=await obtainAccountToken();if(signal.aborted)return;const reply=await fetch('/api/posts?video='+encodeURIComponent(row.id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal});if(!reply.ok||!isPhoneVideoResponse(reply))throw Error('video');const file=await reply.blob();if(!current()||revision!==rev||signal.aborted)return;if(!file.size||file.size>PHONE_VIDEO_MAX||!storyActive(row))throw Error('video');url=URL.createObjectURL(file);const v=document.createElement('video');v.controls=true;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='none';v.style.cssText='width:100%;max-height:65dvh;border-radius:12px;background:#111';v.src=url;q('media').replaceChildren(v);q('status').textContent='再生ボタンを押してください。';v.addEventListener('play',()=>q('status').textContent='',{once:true});v.addEventListener('error',()=>q('status').textContent='動画を再生できません。',{once:true});}
+     try{const token=await obtainAccountToken();if(signal.aborted)return;const reply=await fetch('/api/posts?video='+encodeURIComponent(row.id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal});if(!reply.ok||!isPhoneVideoResponse(reply))throw Error('video');const file=await reply.blob();if(!current()||revision!==rev||signal.aborted)return;if(!file.size||file.size>PHONE_VIDEO_MAX||!storyActive(row))throw Error('video');url=URL.createObjectURL(file);const v=document.createElement('video');v.controls=true;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='none';v.style.cssText='width:100%;max-height:65dvh;border-radius:12px;background:#111';v.src=url;q('media').replaceChildren(v);q('status').textContent='再生ボタンを押してください。';v.addEventListener('play',()=>q('status').textContent='',{once:true});v.addEventListener('error',()=>q('status').textContent='動画を再生できません。',{once:true});v.play().catch(()=>{});}
      catch{if(current()&&revision===rev&&!signal.aborted){q('status').textContent='再生できませんでした。再試行してください。';const b=q('play');if(b)b.disabled=false;}}
     };
    }else{
@@ -284,7 +295,7 @@ async function openPostVideo(postId){
  if(!response.ok||!isPhoneVideoResponse(response))throw Error('video');
  const data=await response.blob();if(abort.signal.aborted)return;
  if(window.umapiAccount!==a||data.size<1||data.size>PHONE_VIDEO_MAX)throw Error('video');
- url=URL.createObjectURL(data);v.src=url;v.style.display='block';status.textContent='再生ボタンを押してください。';v.addEventListener('play',()=>status.textContent='',{once:true});
+ url=URL.createObjectURL(data);v.src=url;v.style.display='block';status.textContent='再生ボタンを押してください。';v.addEventListener('play',()=>status.textContent='',{once:true});v.play().catch(()=>{});
  v.addEventListener('error',()=>status.textContent='この動画を再生できません。',{once:true});
  }catch{if(!abort.signal.aborted)status.textContent='動画を読み込めませんでした。閉じて再試行してください。';}
 }
