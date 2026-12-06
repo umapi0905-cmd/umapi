@@ -95,7 +95,7 @@ window.umapiOpenSupport=async function(horse){
  q('status').textContent='テスト決済の接続を確認中…';
  try{const state=await accountRequest('/api/posts',{action:'supportStatus',horse});if(!live())return;enabled=state.test===true&&state.enabled===true&&Object.entries(supportGifts).every(([k,g])=>state.gifts?.[k]?.price===g.price&&typeof state.availability?.[k]?.available==='boolean');for(const radio of d.querySelectorAll('input[name="su-gift"]')){const info=state.availability?.[radio.value];if(radio.value==='bouquet'){const stock=q('bouquet-stock');const count=info?.remaining;const limited=Number.isInteger(count)&&count>=0;stock.hidden=!limited;stock.style.display=limited?'block':'none';stock.textContent=limited?'今月 残り'+count.toLocaleString('ja-JP')+'個':'';}if(info?.available!==true){radio.disabled=true;radio.checked=false;const label=radio.closest('label');label.style.opacity='.65';const note=document.createElement('small');note.style.cssText='display:block;color:#865b20;font-weight:700';note.textContent=info?.reason==='paused'?'受付休止中':info?.reason==='limit'?'今月の受付終了':'受付確認中';label.querySelector('span:nth-of-type(2)')?.append(note);}}if(!selection()){const first=d.querySelector('input[name="su-gift"]:not(:disabled)');if(first)first.checked=true;}q('status').textContent=!enabled?'Stripeのテスト環境を準備中です。まだ決済はできません。':!selection()?'現在、この馬への新しい応援ギフトは受付を休止しています。':'';updateTotal();}catch{if(live())q('status').textContent='接続を確認できませんでした。開き直してください。';}
  q('pay').onclick=async()=>{if(!enabled||!selection()||busy||!live())return;busy=true;q('pay').disabled=true;q('quantity').disabled=true;d.querySelectorAll('input[name="su-gift"]').forEach(el=>el.disabled=true);lockedGift??=selection();lockedQuantity??=lockedGift==='carrot'?Number(q('quantity').value):1;q('status').textContent='Stripeのテスト決済を準備中…';
- try{const result=await accountRequest('/api/posts',{action:'supportCreate',id:orderId,horse,quantity:lockedQuantity,gift:lockedGift});if(!live())return;if(result.test!==true||result.orderId!==orderId)throw Error('support');if(result.verify){closeSupportDialog(d);void openSupportResult(orderId);return;}const url=new URL(result.url);if(url.protocol!=='https:'||url.hostname!=='checkout.stripe.com'||url.port||url.username||url.password)throw Error('support');location.assign(url.href);}catch(e){if(live()){if(['support_paused','support_limit'].includes(e.apiCode)){enabled=false;q('status').textContent=e.apiCode==='support_paused'?'このギフトの受付が休止されました。画面を開き直してください。':'今月の受付上限に達しました。画面を開き直してください。';q('pay').disabled=true;}else{q('status').textContent='決済画面を開けませんでした。同じ注文で再試行できます。';q('pay').disabled=false;}}}finally{busy=false;}
+ try{const result=await accountRequest('/api/posts',{action:'supportCreate',id:orderId,horse,quantity:lockedQuantity,gift:lockedGift});if(!live())return;if(result.test!==true||result.orderId!==orderId)throw Error('support');if(result.verify){closeSupportDialog(d);void openSupportResult(orderId);return;}const url=new URL(result.url);if(url.protocol!=='https:'||url.hostname!=='checkout.stripe.com'||url.port||url.username||url.password)throw Error('support');location.assign(url.href);}catch(e){if(live()){if(e.apiCode==='survey_required'){location.href='/account';return;}if(['support_paused','support_limit'].includes(e.apiCode)){enabled=false;q('status').textContent=e.apiCode==='support_paused'?'このギフトの受付が休止されました。画面を開き直してください。':'今月の受付上限に達しました。画面を開き直してください。';q('pay').disabled=true;}else{q('status').textContent='決済画面を開けませんでした。同じ注文で再試行できます。';q('pay').disabled=false;}}}finally{busy=false;}
  };
 };
 async function openSupportResult(id,cancelledReturn=false){
@@ -293,6 +293,11 @@ async function syncAccount(){
     const result=await auth.getSession();
     if(result.error) throw new Error('session');
     const user=result.data?.user;
+    if(user?.emailVerified){
+      const survey=await accountRequest('/api/posts',{action:'surveyStatus'},obtainAccountToken(true));
+      if(typeof survey.complete!=='boolean')throw Error('survey_status');
+      if(!survey.complete){location.replace('/account');return;}
+    }
     window.umapiAccount=user?.emailVerified?{state:'member',user:{name:String(user.name||'')}}:{state:'guest'};
     const a=window.umapiAccount;
     if(typeof render==='function')render();
@@ -853,10 +858,10 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><a href="/account" class="btn soft block" style="margin-top:8px;text-align:center">生年月日・アンケート設定</a></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
-function renderOwnerDashboard(body,data){
+function renderOwnerDashboard(body,data,loadAudience){
  const keys=['orders','quantity','gross','horseAmount','estimatedFee','platformGross','platformNet'];
  const valid=p=>p&&keys.every(k=>Number.isSafeInteger(p[k])&&p[k]>=0)&&p.gross===p.horseAmount+p.platformGross&&p.platformGross===p.estimatedFee+p.platformNet;
  if(data?.test!==true||data.estimate!==true||!['month','all'].every(k=>valid(data[k]?.total)&&Object.keys(horseNames).every(h=>valid(data[k]?.horses?.[h]))&&Object.keys(supportGifts).every(g=>valid(data[k]?.gifts?.[g])))||!['verified_members','month_posts','month_posters','month_supporters'].every(k=>Number.isSafeInteger(Number(data.metrics?.[k]))&&Number(data.metrics[k])>=0))throw Error('owner_data');
@@ -874,15 +879,43 @@ function renderOwnerDashboard(body,data){
   const horses=section('馬ごとの支援・還元額');for(const [h,v] of Object.entries(p.horses)){const card=make('div',undefined,'border:1px solid #dfe8e1;border-radius:12px;padding:10px;margin:8px 0');card.append(make('b',horseNames[h]),line('支援総額',money(v.gross)),line('馬側還元予定（試算）',money(v.horseAmount)),line('うまぴ取り分（試算）',money(v.platformNet)),make('small',num(v.orders)+'件の決済完了','color:#63716a'));horses.append(card);}content.append(horses);
   const gifts=section('ギフト別の実績');for(const [k,v] of Object.entries(p.gifts)){const g=supportGifts[k];gifts.append(line(g.icon+' '+g.name,money(v.gross)),make('small',num(v.orders)+'件 / '+num(v.quantity)+'個','display:block;color:#63716a;margin-bottom:8px'));}content.append(gifts);
   const activity=section('利用状況（今月・現在）'),stats=grid();stats.append(tile('認証済み登録者',num(data.metrics.verified_members),'現在の人数'),tile('今月の投稿者',num(data.metrics.month_posters),'投稿した会員数'),tile('今月の投稿',num(data.metrics.month_posts),'現存する投稿数'),tile('今月の支援者',num(data.metrics.month_supporters),'決済完了した人数'));activity.append(stats,make('small','投稿者数はログイン利用者数ではありません。削除済み投稿・サンプル投稿は除外。','color:#63716a;line-height:1.6'));content.append(activity);
+  const audience=section('客層分析');content.append(audience);if(typeof loadAudience==='function')void loadAudience(audience,period);
   content.append(make('p','今月は日本時間の決済確認日で集計。返金、税金、実際の決済手数料、振込費用、その他運営費は未反映。精算・送金操作は未実装。','font-size:12px;color:#63716a;line-height:1.65;margin-top:12px'));
  }
  for(const [k,label] of [['month','今月'],['all','累計']]){const b=make('button',label);b.type='button';b.onclick=()=>draw(k);buttons[k]=b;tabs.append(b);}body.append(tabs,content);draw('month');
+}
+function renderAudience(panel,data,period){
+ const dimensions={age:'年代',gender:'性別',region:'居住地域',interests:'馬との関わり',source:'認知経路'};
+ if(data?.test!==true||data.period!==period||data.minGroup!==5||!Object.keys(dimensions).every(k=>Array.isArray(data.groups?.[k])))throw Error('audience_data');
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const select=make('select',undefined,'width:100%;font:inherit;font-size:16px;padding:9px;border:1px solid #ccd6cf;border-radius:10px;background:white;margin:8px 0');select.setAttribute('aria-label','分析する客層');
+ for(const [key,label] of Object.entries(dimensions)){const opt=make('option',label);opt.value=key;select.append(opt);}
+ const detail=make('div');detail.setAttribute('aria-live','polite');
+ const num=n=>Number(n).toLocaleString('ja-JP'),money=n=>'¥'+num(n);
+ function draw(){
+  detail.replaceChildren();const rows=data.groups[select.value]||[];
+  if(!rows.length)detail.append(make('p','表示できる集計はまだありません。','font-size:13px;color:#63716a;padding:12px 0'));
+  const ageOrder=['18歳未満','18〜19歳','20代','30代','40代','50代','60代','70歳以上','未回答'];
+  const sorted=[...rows].sort((a,b)=>select.value==='age'?ageOrder.indexOf(a.label)-ageOrder.indexOf(b.label):(b.gross??-1)-(a.gross??-1)||b.members-a.members);
+  for(const row of sorted){
+   if(typeof row.label!=='string'||!Number.isSafeInteger(row.members)||row.members<5)continue;
+   const e=make('div',undefined,'border:1px solid #dfe8e1;border-radius:11px;padding:10px;margin:8px 0');
+   e.append(make('b',row.label),make('p','登録者 '+num(row.members)+'人','font-size:12px;color:#63716a;margin:5px 0'));
+   if(Number.isSafeInteger(row.supporters)&&row.supporters>=5&&row.supporters<=row.members&&Number.isSafeInteger(row.gross)&&row.gross>=0){
+    e.append(make('strong',money(row.gross),'display:block;font-size:20px;color:#285c43;margin:5px 0'),make('small','支援者 '+num(row.supporters)+'人 ・ 支援率 '+(row.supporters/row.members*100).toFixed(1)+'％','display:block;margin:5px 0'),make('small','支援者1人あたり '+money(Math.round(row.gross/row.supporters)),'display:block;color:#63716a'));
+   }else{e.append(make('small','プライバシー保護のため支援実績は非表示','display:block;color:#63716a;margin-top:5px'));}
+   detail.append(e);
+  }
+  if(select.value==='interests')detail.append(make('small','複数回答のため、人数・支援額は重複し、合計は全体の総額と一致しません。','display:block;color:#63716a;line-height:1.6'));
+ }
+ select.onchange=draw;
+ panel.append(make('p',(period==='month'?'今月':'累計')+'のテスト支援実績を現在の会員属性で集計。年齢は現在の年代です。登録者・支援者が少ない区分や差し引きで推測されるおそれのある支援実績は表示しません。個別回答・生年月日は表示しません。','font-size:12px;color:#63716a;line-height:1.65'),select,detail);draw();
 }
 async function openOwnerDashboard(){
  const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
  const ui=supportDialog('うまぴ 経営ダッシュボード');if(!ui)return;const {d,q}=ui;
  const live=()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true;let busy=false;
- async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data);q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
+ async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data,async(panel,period)=>{const loading=document.createElement('p');loading.textContent='客層分析を取得中…';panel.append(loading);try{const audience=await accountRequest('/api/posts',{action:'ownerAudience',period});if(!live()||!panel.isConnected)return;loading.remove();renderAudience(panel,audience,period);}catch{if(live()&&panel.isConnected)loading.textContent='客層分析を取得できませんでした。最新情報に更新してください。';}});q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
  await load();
 }
 function managerPublishButtons(p){
