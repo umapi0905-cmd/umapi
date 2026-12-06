@@ -20,6 +20,28 @@ async function accountRequest(path,body,startupToken){
  if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';const error=Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));error.apiCode=typeof info.error==='string'?info.error:'';throw error;}
  return response.json();
 }
+// First-party, best-effort daily measurement. No IP, device fingerprint or message contents.
+const behaviorStates=new WeakMap();
+const behaviorDay=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+function behaviorRecord(a,kind,id,startupToken){
+ if(a?.state!=='member'||window.umapiAccount!==a||document.hidden)return;
+ if(kind&&(!['reel','story'].includes(kind)||!/^[0-9a-f-]{36}$/i.test(id)))return;
+ const day=behaviorDay();let state=behaviorStates.get(a);
+ if(!state||state.day!==day){if(state?.timer)clearTimeout(state.timer);state={day,active:false,sent:new Set(),pending:new Map(),timer:null,busy:false,retryAfter:0};behaviorStates.set(a,state);}
+ if(kind){const key=kind+':'+id;if(!state.sent.has(key)&&state.pending.size<100)state.pending.set(key,{kind,id});}
+ if(state.active&&!state.pending.size||state.timer||state.busy)return;
+ const flush=async()=>{
+  state.timer=null;
+  if(window.umapiAccount!==a||document.hidden||state.day!==behaviorDay()||behaviorStates.get(a)!==state)return;
+  state.busy=true;const views=[...state.pending.values()].slice(0,20);
+  try{const result=await accountRequest('/api/posts',{action:'activityRecord',views},startupToken);if(result.recorded!==true)throw Error('activity');state.active=true;for(const v of views){const key=v.kind+':'+v.id;state.pending.delete(key);state.sent.add(key);}state.retryAfter=0;}
+  catch{state.retryAfter=Date.now()+30000;}
+  finally{state.busy=false;if(window.umapiAccount===a&&!document.hidden&&(!state.active||state.pending.size)&&behaviorStates.get(a)===state)state.timer=setTimeout(flush,Math.max(2000,state.retryAfter-Date.now()));}
+ };
+ state.timer=setTimeout(flush,Math.max(kind?2500:1000,state.retryAfter-Date.now()));
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)behaviorRecord(window.umapiAccount);});
+setInterval(()=>behaviorRecord(window.umapiAccount),60000);
 let videoSession=null;
 async function prepareVideoSession(account){
  if(window.umapiAccount!==account||account?.state!=='member')throw Error('session');
@@ -305,6 +327,7 @@ async function syncAccount(){
     if(a.state==='member'){
       // Reuse the verified startup token for the initial feed and profile checks.
       tokenPending=startupToken;
+      behaviorRecord(a,null,null,startupToken);
       startupToken.finally(()=>{if(tokenPending===startupToken)tokenPending=null;}).catch(()=>{});
       const show=()=>{if(window.umapiAccount===a&&typeof render==='function')render();};
       const feed=getPosts(undefined,true,startupToken).then(posts=>{
@@ -479,7 +502,7 @@ function mountReels(app){
  function move(i){if(i<0||i>=slides.length)return;root.scrollTo({top:slides[i].offsetTop-slides[0].offsetTop,behavior:'auto'});select(i);}
  player.muted=muted;player.playsInline=true;
  player.addEventListener('loadeddata',()=>{const i=active;if(i>=0&&alive()&&player.getAttribute('src')===cache.get(i)?.url){rememberFirstFrame(account,slides[i].dataset.reelId,player);const img=posterImg(i);if(img)img.hidden=true;}});
- player.addEventListener('playing',()=>{const i=active;if(i>=0&&alive()&&!document.hidden&&!userPaused){rememberFirstFrame(account,slides[i].dataset.reelId,player);const img=posterImg(i);if(img)img.hidden=true;setStatus(i,'');load(i+1,true);}});
+ player.addEventListener('playing',()=>{const i=active;if(i>=0&&alive()&&!document.hidden&&!userPaused&&player.getAttribute('src')===cache.get(i)?.url){behaviorRecord(account,'reel',slides[i].dataset.reelId);rememberFirstFrame(account,slides[i].dataset.reelId,player);const img=posterImg(i);if(img)img.hidden=true;setStatus(i,'');load(i+1,true);}});
  player.addEventListener('timeupdate',()=>{if(active>=0&&alive()&&!document.hidden&&!userPaused&&cache.get(active)?.streaming&&videoSession?.expiresAt<Date.now()+30000)void prepareVideoSession(account).catch(()=>{});});
  player.addEventListener('ended',()=>{const i=active;if(i<0||!alive()||document.hidden||userPaused)return;player.currentTime=0;void play(i);});
  player.addEventListener('play',()=>{if(active<0||document.hidden||!alive())player.pause();else{if(player.readyState>=3)setStatus(active,'');paint();}});
@@ -530,7 +553,7 @@ window.umapiOpenStory=async function(horse,targetId){
   try{
    if(row.has_video){
     abort=new AbortController();const signal=abort.signal;
-    const v=document.createElement('video');v.controls=false;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='auto';v.muted=muted;v.setAttribute('aria-label',horseNames[h]+'のストーリー動画');q('media').append(v);const poster=document.createElement('img');poster.className='st-video-poster';poster.alt='';poster.hidden=true;q('media').append(poster);let frameReady=false;const paintPoster=()=>{if(!live()||frameReady)return;const p=cachedVideoPoster(a,row.id);if(p){poster.src=p;poster.hidden=false;}};paintPoster();void loadVideoPosters(a,[row.id,rows[index+1]?.has_video?rows[index+1].id:null]).then(paintPoster);const reveal=()=>{if(!live())return;rememberFirstFrame(a,row.id,v);frameReady=true;poster.hidden=true;};v.addEventListener('loadeddata',reveal);v.addEventListener('playing',reveal);q('controls').hidden=false;
+    const v=document.createElement('video');v.controls=false;v.setAttribute('controlslist','nodownload');v.loop=true;v.playsInline=true;v.preload='auto';v.muted=muted;v.setAttribute('aria-label',horseNames[h]+'のストーリー動画');q('media').append(v);const poster=document.createElement('img');poster.className='st-video-poster';poster.alt='';poster.hidden=true;q('media').append(poster);let frameReady=false;const paintPoster=()=>{if(!live()||frameReady)return;const p=cachedVideoPoster(a,row.id);if(p){poster.src=p;poster.hidden=false;}};paintPoster();void loadVideoPosters(a,[row.id,rows[index+1]?.has_video?rows[index+1].id:null]).then(paintPoster);const reveal=()=>{if(!live())return;rememberFirstFrame(a,row.id,v);frameReady=true;poster.hidden=true;};v.addEventListener('loadeddata',reveal);v.addEventListener('playing',()=>{reveal();if(live()&&!document.hidden)behaviorRecord(a,'story',row.id);});q('controls').hidden=false;
     const paint=()=>{if(live()){q('play').textContent=v.paused?'再生':'一時停止';q('sound').textContent=v.muted?'音声オン':'音声オフ';}};
     q('play').onclick=()=>{if(!live())return;if(v.paused)v.play().catch(()=>status('再生できません。もう一度お試しください。'));else v.pause();paint();};
     q('sound').onclick=()=>{if(!live())return;muted=!v.muted;v.muted=muted;paint();};
@@ -539,7 +562,7 @@ window.umapiOpenStory=async function(horse,targetId){
    }else{
     const data=await accountRequest('/api/posts',{action:'photos',ids:[row.id]});if(!live())return;
     const images=postPhotos(data.photos?.find(p=>p.id===row.id));if(!images.length)throw Error('photo');
-    const img=document.createElement('img');img.alt=horseNames[h]+'のストーリー写真';img.src=images[0];img.draggable=false;q('media').append(img);
+    const img=document.createElement('img');img.alt=horseNames[h]+'のストーリー写真';img.addEventListener('load',()=>{if(live()&&!document.hidden)behaviorRecord(a,'story',row.id);});img.src=images[0];img.draggable=false;q('media').append(img);
     if(images.length>1)images.forEach((src,i)=>{const b=document.createElement('button');b.type='button';b.className='btn soft sm';b.style.color='#193c30';b.textContent='写真 '+(i+1);b.onclick=()=>{if(live())img.src=src;};q('photos').append(b);});status('');
    }
   }catch{if(live())status('ストーリーを読み込めませんでした。');}
@@ -861,7 +884,7 @@ window.umapiManagerEntry=function(){
  const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
-function renderOwnerDashboard(body,data,loadAudience){
+function renderOwnerDashboard(body,data,loadAudience,loadBehavior){
  const keys=['orders','quantity','gross','horseAmount','estimatedFee','platformGross','platformNet'];
  const valid=p=>p&&keys.every(k=>Number.isSafeInteger(p[k])&&p[k]>=0)&&p.gross===p.horseAmount+p.platformGross&&p.platformGross===p.estimatedFee+p.platformNet;
  if(data?.test!==true||data.estimate!==true||!['month','all'].every(k=>valid(data[k]?.total)&&Object.keys(horseNames).every(h=>valid(data[k]?.horses?.[h]))&&Object.keys(supportGifts).every(g=>valid(data[k]?.gifts?.[g])))||!['verified_members','month_posts','month_posters','month_supporters'].every(k=>Number.isSafeInteger(Number(data.metrics?.[k]))&&Number(data.metrics[k])>=0))throw Error('owner_data');
@@ -879,6 +902,7 @@ function renderOwnerDashboard(body,data,loadAudience){
   const horses=section('馬ごとの支援・還元額');for(const [h,v] of Object.entries(p.horses)){const card=make('div',undefined,'border:1px solid #dfe8e1;border-radius:12px;padding:10px;margin:8px 0');card.append(make('b',horseNames[h]),line('支援総額',money(v.gross)),line('馬側還元予定（試算）',money(v.horseAmount)),line('うまぴ取り分（試算）',money(v.platformNet)),make('small',num(v.orders)+'件の決済完了','color:#63716a'));horses.append(card);}content.append(horses);
   const gifts=section('ギフト別の実績');for(const [k,v] of Object.entries(p.gifts)){const g=supportGifts[k];gifts.append(line(g.icon+' '+g.name,money(v.gross)),make('small',num(v.orders)+'件 / '+num(v.quantity)+'個','display:block;color:#63716a;margin-bottom:8px'));}content.append(gifts);
   const activity=section('利用状況（今月・現在）'),stats=grid();stats.append(tile('認証済み登録者',num(data.metrics.verified_members),'現在の人数'),tile('今月の投稿者',num(data.metrics.month_posters),'投稿した会員数'),tile('今月の投稿',num(data.metrics.month_posts),'現存する投稿数'),tile('今月の支援者',num(data.metrics.month_supporters),'決済完了した人数'));activity.append(stats,make('small','投稿者数はログイン利用者数ではありません。削除済み投稿・サンプル投稿は除外。','color:#63716a;line-height:1.6'));content.append(activity);
+  const behavior=section('ユーザー行動分析（固定期間）');content.append(behavior);if(typeof loadBehavior==='function')void loadBehavior(behavior);
   const audience=section('客層分析');content.append(audience);if(typeof loadAudience==='function')void loadAudience(audience,period);
   content.append(make('p','今月は日本時間の決済確認日で集計。返金、税金、実際の決済手数料、振込費用、その他運営費は未反映。精算・送金操作は未実装。','font-size:12px;color:#63716a;line-height:1.65;margin-top:12px'));
  }
@@ -911,11 +935,30 @@ function renderAudience(panel,data,period){
  select.onchange=draw;
  panel.append(make('p',(period==='month'?'今月':'累計')+'のテスト支援実績を現在の会員属性で集計。年齢は現在の年代です。登録者・支援者が少ない区分や差し引きで推測されるおそれのある支援実績は表示しません。個別回答・生年月日は表示しません。','font-size:12px;color:#63716a;line-height:1.65'),select,detail);draw();
 }
+function renderBehavior(panel,data){
+ const a=data?.activity,p=data?.payments;
+ const countKeys=['dau','wau','mau','retention_eligible','retention_returned'],payKeys=['members','supporters','repeat_supporters','first_month','month_supporters','repeat_month'];
+ const validCount=n=>Number.isSafeInteger(Number(n))&&n!==null&&Number(n)>=0;
+ if(data?.test!==true||!a||!p||!countKeys.every(k=>validCount(a[k]))||!payKeys.every(k=>validCount(p[k]))||!Array.isArray(data.media)||!Array.isArray(data.trend))throw Error('behavior_data');
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const fmt=n=>Number(n).toLocaleString('ja-JP'),rate=n=>n===null?'—':Number(n).toFixed(1)+'％';
+ const tile=(label,value,hint)=>{const e=make('div',undefined,'border:1px solid #dfe8e1;border-radius:10px;padding:10px;min-width:0');e.append(make('small',label,'color:#63716a'),make('strong',value,'display:block;font-size:21px;margin:5px 0'),make('small',hint,'font-size:11px;color:#63716a;line-height:1.5'));return e;};
+ const grid=()=>make('div',undefined,'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0');
+ panel.append(make('p','計測開始：'+(a.tracking_start||'まだ利用記録なし')+'。認証済み会員の画面利用を日単位で記録。開始前の閲覧は復元できません。今月/累計タブとは独立した固定期間です。','font-size:12px;color:#63716a;line-height:1.65'));
+ const g=grid();g.append(tile('DAU（今日）',fmt(a.dau)+'人','日本時間・本日'),tile('WAU（7日間）',fmt(a.wau)+'人','直近7日間の実人数'),tile('MAU（30日間）',fmt(a.mau)+'人','直近30日間の実人数'),tile('7日後の再訪率',rate(a.retention_rate),fmt(a.retention_returned)+' / '+fmt(a.retention_eligible)+'人・計測開始後の初回利用者'));panel.append(g);
+ const trend=make('div',undefined,'border:1px solid #dfe8e1;border-radius:12px;padding:10px;margin:10px 0');trend.append(make('b','直近14日間の利用者数'));
+ const dates=data.trend.filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.day)&&validCount(r.active));const byDay=new Map(dates.map(r=>[r.day,Number(r.active)]));const max=Math.max(1,...dates.map(r=>Number(r.active)));const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ for(let i=13;i>=0;i--){const day=new Date(Date.parse(today+'T00:00:00Z')-i*86400000).toISOString().slice(0,10),n=byDay.get(day)||0,known=a.tracking_start&&day>=a.tracking_start;const row=make('div',undefined,'display:grid;grid-template-columns:48px 1fr 35px;gap:7px;align-items:center;margin:6px 0;font-size:11px');const track=make('div',undefined,'background:#edf1ed;border-radius:5px;height:10px');const bar=make('div',undefined,'background:#548568;border-radius:5px;height:10px;width:'+(known?n/max*100:0)+'%');track.append(bar);row.append(make('span',day.slice(5)),track,make('span',known?fmt(n):'—','text-align:right'));trend.append(row);}panel.append(trend);
+ const payments=grid();payments.append(tile('累計支援率',rate(p.conversion_rate),fmt(p.supporters)+' / '+fmt(p.members)+'人・認証済み会員'),tile('累計リピート率',rate(p.repeat_rate),fmt(p.repeat_supporters)+' / '+fmt(p.supporters)+'人・2回以上の支援'),tile('今月の初回支援者',fmt(p.first_month)+'人','初めて決済を完了した会員'),tile('今月のリピート支援者',fmt(p.repeat_month)+'人','今月支援し累計2回以上'));panel.append(make('b','支援につながる行動'),payments);
+ panel.append(make('b','リール・ストーリーの閲覧（直近30日間）'));
+ for(const [horse,label] of Object.entries(horseNames)){const box=make('div',undefined,'border:1px solid #dfe8e1;border-radius:10px;padding:10px;margin:8px 0');box.append(make('b',label));for(const kind of ['reel','story']){const row=data.media.find(r=>r.horse===horse&&r.kind===kind);const n=row&&validCount(row.daily_views)?row.daily_views:0,v=row&&validCount(row.viewers)?row.viewers:0;box.append(make('p',(kind==='reel'?'リール':'ストーリー')+'：'+fmt(n)+'閲覧 / '+fmt(v)+'人','font-size:13px;margin:7px 0'));}panel.append(box);}
+ panel.append(make('small','閲覧は同一会員・同一投稿・同一種類・同一日につき1回。リールは再生開始、ストーリーは写真表示または動画再生開始で記録。滞在時間や総再生回数ではありません。再訪率は初回計測日から7日後に再訪した割合（7日間の観測が完了した直近対象者）。通信失敗や短時間の離脱で記録されない場合があります。','display:block;font-size:11px;color:#63716a;line-height:1.65'));
+}
 async function openOwnerDashboard(){
  const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
  const ui=supportDialog('うまぴ 経営ダッシュボード');if(!ui)return;const {d,q}=ui;
  const live=()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true;let busy=false;
- async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data,async(panel,period)=>{const loading=document.createElement('p');loading.textContent='客層分析を取得中…';panel.append(loading);try{const audience=await accountRequest('/api/posts',{action:'ownerAudience',period});if(!live()||!panel.isConnected)return;loading.remove();renderAudience(panel,audience,period);}catch{if(live()&&panel.isConnected)loading.textContent='客層分析を取得できませんでした。最新情報に更新してください。';}});q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
+ async function load(){if(!live()||busy)return;busy=true;q('body').replaceChildren();q('status').textContent='経営情報を取得中…';try{const data=await accountRequest('/api/posts',{action:'ownerDashboard'});if(!live())return;renderOwnerDashboard(q('body'),data,async(panel,period)=>{const loading=document.createElement('p');loading.textContent='客層分析を取得中…';panel.append(loading);try{const audience=await accountRequest('/api/posts',{action:'ownerAudience',period});if(!live()||!panel.isConnected)return;loading.remove();renderAudience(panel,audience,period);}catch{if(live()&&panel.isConnected)loading.textContent='客層分析を取得できませんでした。最新情報に更新してください。';}},async panel=>{const loading=document.createElement('p');loading.textContent='行動分析を取得中…';panel.append(loading);try{const behavior=await accountRequest('/api/posts',{action:'ownerBehavior'});if(!live()||!panel.isConnected)return;loading.remove();renderBehavior(panel,behavior);}catch{if(live()&&panel.isConnected)loading.textContent='行動分析を取得できませんでした。最新情報に更新してください。';}});q('status').textContent='';const update=document.createElement('button');update.type='button';update.className='btn soft block';update.textContent='最新情報に更新';update.onclick=()=>void load();q('body').append(update);}catch(e){if(!live())return;q('body').replaceChildren();if(e.apiCode==='owner_required'){q('status').textContent='運営者の権限がありません。';a.platformOwner=false;if(typeof render==='function')render();}else{q('status').textContent='経営情報を取得できませんでした。';const retry=document.createElement('button');retry.type='button';retry.className='btn soft block';retry.textContent='再試行';retry.onclick=()=>void load();q('body').append(retry);}}finally{busy=false;}}
  await load();
 }
 function managerPublishButtons(p){
