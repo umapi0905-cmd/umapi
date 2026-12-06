@@ -12,6 +12,10 @@ function signatureValid(raw,header,secret,now=Date.now()){
  const expected=crypto.createHmac('sha256',secret).update(stamp+'.').update(raw).digest();
  return parts.some(s=>/^v1=[a-f0-9]{64}$/i.test(s)&&crypto.timingSafeEqual(expected,Buffer.from(s.slice(3),'hex')));
 }
+function validGiftAmount(kind,qty,amount){
+ if(!Number.isInteger(qty)||qty<1||qty>10)return false;
+ return kind==='carrot'?amount===qty*300:kind==='basket'?qty===1&&amount===3000:kind==='bouquet'?qty===1&&amount===10000:false;
+}
 async function rawBody(req){
  const parts=[];let size=0;
  for await(const chunk of req){const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);size+=b.length;if(size>262144)throw Error('size');parts.push(b);}
@@ -27,7 +31,7 @@ module.exports=async function(req,res){
  if(event?.livemode!==false)return res.status(400).json({error:'test_only'});
  if(!types.has(event.type))return res.status(200).json({received:true});
  const s=event.data?.object;
- if(!s||s.object!=='checkout.session'||s.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(s.id||'')||s.mode!=='payment'||s.currency!=='jpy'||!uuid(s.metadata?.order_id)||s.client_reference_id!==s.metadata.order_id||!['solaris','dorado','meisa'].includes(s.metadata.horse)||!/^([1-9]|10)$/.test(s.metadata.quantity||'')||s.amount_total!==Number(s.metadata.quantity)*300)return res.status(200).json({received:true,ignored:true});
+ if(!s||s.object!=='checkout.session'||s.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(s.id||'')||s.mode!=='payment'||s.currency!=='jpy'||!uuid(s.metadata?.order_id)||s.client_reference_id!==s.metadata.order_id||!['solaris','dorado','meisa'].includes(s.metadata.horse)||!/^([1-9]|10)$/.test(s.metadata.quantity||'')||!validGiftAmount(s.metadata.gift_kind??'carrot',Number(s.metadata.quantity),s.amount_total))return res.status(200).json({received:true,ignored:true});
  const status=event.type==='checkout.session.expired'&&s.status==='expired'?'expired':event.type!=='checkout.session.expired'&&s.status==='complete'&&s.payment_status==='paid'?'paid':null;
  if(!status)return res.status(200).json({received:true,ignored:true});
  try{
