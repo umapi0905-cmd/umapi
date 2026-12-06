@@ -34,7 +34,7 @@ function behaviorRecord(a,kind,id,startupToken){
   state.timer=null;
   if(window.umapiAccount!==a||document.hidden||state.day!==behaviorDay()||behaviorStates.get(a)!==state)return;
   state.busy=true;const views=[...state.pending.values()].slice(0,20);
-  try{const result=await accountRequest('/api/posts',{action:'activityRecord',views},startupToken);if(result.recorded!==true)throw Error('activity');state.active=true;for(const v of views){const key=v.kind+':'+v.id;state.pending.delete(key);state.sent.add(key);}state.retryAfter=0;}
+  try{const firstToken=startupToken;startupToken=undefined;const result=await accountRequest('/api/posts',{action:'activityRecord',views},firstToken);if(result.recorded!==true)throw Error('activity');state.active=true;for(const v of views){const key=v.kind+':'+v.id;state.pending.delete(key);state.sent.add(key);}state.retryAfter=0;}
   catch{state.retryAfter=Date.now()+30000;}
   finally{state.busy=false;if(window.umapiAccount===a&&!document.hidden&&(!state.active||state.pending.size)&&behaviorStates.get(a)===state)state.timer=setTimeout(flush,Math.max(2000,state.retryAfter-Date.now()));}
  };
@@ -881,7 +881,7 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
 function renderOwnerDashboard(body,data,loadAudience,loadBehavior){
