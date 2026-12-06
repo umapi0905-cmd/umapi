@@ -10,27 +10,48 @@ function assignedHorses(email){
 const videoEnabled=()=>Boolean(process.env.BLOB_READ_WRITE_TOKEN)&&process.env.VERCEL_GIT_COMMIT_REF==='demo';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 function validVideo(meta,path){return meta?.pathname===path&&Number.isInteger(meta.size)&&meta.size>0&&meta.size<=VIDEO_MAX&&VIDEO_TYPES.includes(meta.contentType)&&/^https:\/\/[a-z0-9-]+\.private\.blob\.vercel-storage\.com\//i.test(meta.url);}
+const crypto=require('node:crypto');
+const STREAM_COOKIE='__Secure-umapi-video';
+const streamCookieAttrs='; Path=/api/posts; HttpOnly; Secure; SameSite=Strict';
+const streamSignature=value=>crypto.createHmac('sha256',process.env.BLOB_READ_WRITE_TOKEN).update('umapi-video-session-v1:'+value).digest('base64url');
+function streamTicket(id,exp){const value=Buffer.from(JSON.stringify({id,exp})).toString('base64url');return value+'.'+streamSignature(value);}
+function streamIdentity(cookie){
+ try{const raw=(cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(STREAM_COOKIE+'='))?.slice(STREAM_COOKIE.length+1);if(!raw||raw.length>2048)return null;const [value,sig,extra]=raw.split('.');if(extra!==undefined||!value||!sig)return null;const expected=Buffer.from(streamSignature(value)),actual=Buffer.from(sig);if(expected.length!==actual.length||!crypto.timingSafeEqual(expected,actual))return null;const p=JSON.parse(Buffer.from(value,'base64url').toString('utf8'));return typeof p.id==='string'&&p.id&&Number.isSafeInteger(p.exp)&&p.exp>Date.now()?p.id:null;}catch{return null;}
+}
+function byteRange(header,size){if(typeof header!=='string')return null;const m=/^bytes=(\d*)-(\d*)$/.exec(header);if(!m||(!m[1]&&!m[2]))return false;let start,end;if(!m[1]){const suffix=Number(m[2]);if(!Number.isSafeInteger(suffix)||suffix<=0)return false;start=Math.max(0,size-suffix);end=size-1;}else{start=Number(m[1]);end=m[2]?Number(m[2]):size-1;if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=size||end<start)return false;end=Math.min(end,size-1);}return {start,end};}
 let cachedJwks=null,cachedJwksUrl='';
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method)) return res.status(405).json({error:'method'});
+ const streaming=req.method==='GET'&&req.query?.stream==='1'&&req.query?.video!==undefined;
+ if(req.method==='POST'&&req.body?.action==='clearVideoSession'){res.setHeader('Set-Cookie',STREAM_COOKIE+'='+streamCookieAttrs+'; Max-Age=0');return res.status(200).json({ok:true});}
+ if(streaming&&(!videoEnabled()||req.headers['sec-fetch-site']==='cross-site'))return res.status(401).json({error:'auth'});
+ const streamUser=streaming?streamIdentity(req.headers.cookie):null;
  const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(req.headers.authorization||'');
- if(!match) return res.status(401).json({error:'auth',stage:'header'});
+ if(!match&&!streamUser) return res.status(401).json({error:'auth',stage:'header'});
  let stage='database';
  try{
   const sql=neon(process.env.DATABASE_URL);
   stage='session';
+  let payload;
+  if(streamUser)payload={sub:streamUser};else{
   const {createRemoteJWKSet,jwtVerify}=await import('jose');
   const base=new URL(process.env.NEON_AUTH_URL);
   const jwksUrl=base.href.replace(/\/$/,'')+'/.well-known/jwks.json';
   if(!cachedJwks||cachedJwksUrl!==jwksUrl){cachedJwks=createRemoteJWKSet(new URL(jwksUrl));cachedJwksUrl=jwksUrl;}
   const jwks=cachedJwks;
-  let payload;
   try{({payload}=await jwtVerify(match[1],jwks,{issuer:base.origin,requiredClaims:['sub','exp'],algorithms:['EdDSA','RS256','ES256']}));}catch(e){console.warn('posts JWT verification failed',e.code||'unknown');return res.status(401).json({error:'auth',stage:'session'});}
+  }
   if(typeof payload.sub!=='string'||!payload.sub)return res.status(401).json({error:'auth'});
   const rows=await sql`SELECT id::text AS id,email FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
   const id=rows[0].id,managerHorses=assignedHorses(rows[0].email);
+  if(req.method==='POST'&&req.body?.action==='videoSession'){
+   if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
+   const exp=Math.min(Date.now()+120000,Number(payload.exp)*1000);if(!Number.isSafeInteger(exp)||exp<=Date.now())return res.status(401).json({error:'auth'});
+   res.setHeader('Set-Cookie',STREAM_COOKIE+'='+streamTicket(id,exp)+streamCookieAttrs+'; Max-Age='+Math.max(1,Math.floor((exp-Date.now())/1000)));
+   return res.status(200).json({expiresAt:exp});
+  }
   stage='table';
   if(!schemaReady){schemaReady=sql.transaction([  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_posts (id uuid PRIMARY KEY, user_id text NOT NULL, horse_id text NOT NULL CHECK(horse_id IN ('solaris','dorado','meisa')), body text NOT NULL, photo text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reports (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE, user_id text NOT NULL, created_at timestamptz DEFAULT now(), PRIMARY KEY(post_id,user_id))`,
@@ -101,11 +122,25 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const target=req.query.video;if(!uuid(target))return res.status(400).json({error:'input'});
    const [row]=await sql`SELECT p.video_path FROM public.umapi_demo_posts p WHERE p.id=${target} AND p.video_path<>'' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
    if(!row)return res.status(404).json({error:'post'});
+   if(streaming&&req.headers.range!==undefined){
+    const {head}=await import('@vercel/blob');const meta=await head(row.video_path);
+    if(!validVideo(meta,row.video_path))return res.status(404).json({error:'video'});
+    const range=byteRange(req.headers.range,meta.size);
+    if(!range){res.setHeader('Content-Range','bytes */'+meta.size);return res.status(416).end();}
+    const {start,end}=range,expected='bytes '+start+'-'+end+'/'+meta.size;
+    const stop=new AbortController();const close=()=>stop.abort();res.once('close',close);
+    try{
+     const upstream=await fetch(meta.url,{headers:{Authorization:'Bearer '+process.env.BLOB_READ_WRITE_TOKEN,Range:'bytes='+start+'-'+end,'Accept-Encoding':'identity'},redirect:'error',signal:stop.signal});
+     if(upstream.status!==206||upstream.headers.get('content-range')!==expected||Number(upstream.headers.get('content-length'))!==end-start+1||!upstream.body){await upstream.body?.cancel();return res.status(502).json({error:'range_unavailable'});}
+     res.statusCode=206;res.setHeader('Content-Range',expected);res.setHeader('Accept-Ranges','bytes');res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',meta.contentType);res.setHeader('Content-Length',String(end-start+1));res.setHeader('Content-Disposition','inline');res.setHeader('X-Content-Type-Options','nosniff');
+     const {Readable}=require('node:stream');const {pipeline}=require('node:stream/promises');await pipeline(Readable.fromWeb(upstream.body),res);return;
+    }finally{res.removeListener('close',close);}
+   }
    const {get}=await import('@vercel/blob');
    // Each upload has a unique immutable path; access is checked above on every request.
    const media=await get(row.video_path,{access:'private',useCache:true});
    if(media?.statusCode!==200||!validVideo(media.blob,row.video_path)){if(media?.stream)await media.stream.cancel();return res.status(404).json({error:'video'});}
-   res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',media.blob.contentType);res.setHeader('Content-Length',String(media.blob.size));res.setHeader('Content-Disposition','inline');res.setHeader('X-Content-Type-Options','nosniff');
+   res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',media.blob.contentType);res.setHeader('Content-Length',String(media.blob.size));res.setHeader('Content-Disposition','inline');res.setHeader('X-Content-Type-Options','nosniff');if(streaming)res.setHeader('Accept-Ranges','bytes');
    const {Readable}=require('node:stream');const {pipeline}=require('node:stream/promises');
    await pipeline(Readable.fromWeb(media.stream),res);return;
   }
