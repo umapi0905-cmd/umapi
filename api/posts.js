@@ -146,6 +146,7 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_media_days (user_id text NOT NULL,day date NOT NULL,post_id uuid NOT NULL,kind text NOT NULL CHECK(kind IN ('reel','story')),horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),PRIMARY KEY(user_id,day,post_id,kind))`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_media_days_day_idx ON public.umapi_demo_media_days(day,kind,horse)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_listing_drafts (id uuid PRIMARY KEY,horse_name text NOT NULL CHECK(char_length(horse_name) BETWEEN 1 AND 60),organization text NOT NULL CHECK(char_length(organization) BETWEEN 1 AND 100),manager_id text,notes text NOT NULL DEFAULT '' CHECK(char_length(notes)<=500),created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now())`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_test_feedback (user_id text PRIMARY KEY,ease integer NOT NULL CHECK(ease BETWEEN 1 AND 5),return_intent integer NOT NULL CHECK(return_intent BETWEEN 1 AND 5),recommend integer NOT NULL CHECK(recommend BETWEEN 1 AND 5),support_intent text NOT NULL CHECK(support_intent IN ('yes','maybe','no','unknown')),favorite text NOT NULL CHECK(favorite IN ('horse','feed','media','community','gift','dm','other','unknown')),comment text NOT NULL DEFAULT '' CHECK(char_length(comment)<=1000),created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
@@ -347,6 +348,29 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
+   if(['feedbackStatus','feedbackSave','ownerFeedback'].includes(b.action)){
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    if(b.action==='ownerFeedback'){
+     if(!platformOwner)return res.status(403).json({error:'owner_required'});
+     if(!Number.isSafeInteger(b.page)||b.page<1||b.page>10000)return res.status(400).json({error:'input'});
+     const [summary,ratings,choices,comments]=await sql.transaction([
+      sql`SELECT count(*)::int AS responses,round(avg(ease),2)::float8 AS ease,round(avg(return_intent),2)::float8 AS return_intent,round(avg(recommend),2)::float8 AS recommend FROM public.umapi_demo_test_feedback`,
+      sql`SELECT v.kind,v.rating,count(*)::int AS count FROM public.umapi_demo_test_feedback f CROSS JOIN LATERAL (VALUES ('ease',f.ease),('return_intent',f.return_intent),('recommend',f.recommend)) v(kind,rating) GROUP BY v.kind,v.rating`,
+      sql`SELECT v.kind,v.choice,count(*)::int AS count FROM public.umapi_demo_test_feedback f CROSS JOIN LATERAL (VALUES ('support_intent',f.support_intent),('favorite',f.favorite)) v(kind,choice) GROUP BY v.kind,v.choice`,
+      sql`SELECT comment FROM public.umapi_demo_test_feedback WHERE comment<>'' ORDER BY created_at DESC,user_id LIMIT 31 OFFSET ${(b.page-1)*30}`
+     ],{isolationLevel:'RepeatableRead',readOnly:true});
+     return res.status(200).json({test:true,summary:summary[0],ratings,choices,comments:comments.slice(0,30).map(r=>r.comment),page:b.page,hasMore:comments.length>30});
+    }
+    if(b.action==='feedbackStatus'){
+     const [r]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_test_feedback WHERE user_id=${id}) AS complete`;
+     return res.status(200).json({complete:r?.complete===true});
+    }
+    const scores=[b.ease,b.returnIntent,b.recommend];
+    if(!scores.every(v=>Number.isInteger(v)&&v>=1&&v<=5)||!['yes','maybe','no','unknown'].includes(b.supportIntent)||!['horse','feed','media','community','gift','dm','other','unknown'].includes(b.favorite)||typeof b.comment!=='string'||b.comment.length>1000)return res.status(400).json({error:'input'});
+    const saved=await sql`INSERT INTO public.umapi_demo_test_feedback(user_id,ease,return_intent,recommend,support_intent,favorite,comment) SELECT ${id},${b.ease},${b.returnIntent},${b.recommend},${b.supportIntent},${b.favorite},${b.comment.trim()} WHERE EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) ON CONFLICT(user_id) DO NOTHING RETURNING user_id`;
+    if(!saved.length){const [r]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_test_feedback WHERE user_id=${id}) AS complete`;return res.status(409).json({error:r?.complete?'feedback_already_completed':'survey_required'});}
+    return res.status(200).json({complete:true});
+   }
    if(['surveyStatus','surveyGet','surveySave'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='surveyStatus'){const [row]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AS complete`;return res.status(200).json({complete:row?.complete===true});}
