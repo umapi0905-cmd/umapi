@@ -43,13 +43,11 @@ $('reset-confirm').addEventListener('submit',e=>{e.preventDefault();run(async()=
 const SURVEY_OPTIONS={"gender":["男性","女性","その他"],"region":["北海道","青森県","岩手県","宮城県","秋田県","山形県","福島県","茨城県","栃木県","群馬県","埼玉県","千葉県","東京都","神奈川県","新潟県","富山県","石川県","福井県","山梨県","長野県","岐阜県","静岡県","愛知県","三重県","滋賀県","京都府","大阪府","兵庫県","奈良県","和歌山県","鳥取県","島根県","岡山県","広島県","山口県","徳島県","香川県","愛媛県","高知県","福岡県","佐賀県","長崎県","熊本県","大分県","宮崎県","鹿児島県","沖縄県","海外"],"interests":["競馬が好き","乗馬・馬術が好き","引退競走馬に関心がある","馬の写真・動画を見るのが好き","馬に関わる仕事・活動をしている","特定の推し馬がいる","これから馬について知りたい"],"source":["Instagram","X（旧Twitter）","TikTok","YouTube","友人・知人の紹介","馬術部・牧場からの紹介","インターネット検索","その他"]};
 const surveySection=document.createElement('section');
 surveySection.hidden=true;
-surveySection.innerHTML='<p class="hint">プロフィール設定</p><h2>あなたについて教えてください</h2><p class="hint">うまぴを安全に、もっと楽しめるサービスにするための情報です。</p><form id="survey-form"><label for="survey-year">生年月日 <span style="color:#8c5329">必須</span></label><div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px"><select id="survey-year" aria-label="生まれた年" required></select><select id="survey-month" aria-label="生まれた月" required></select><select id="survey-day" aria-label="生まれた日" required></select></div><p class="hint">年齢に応じた安全対策と年代別の統計分析のために使用します。ほかのユーザー・発信者には公開しません。年齢は自己申告です。</p><div id="survey-optional"><div class="separator"></div><h2 style="font-size:18px">簡単なアンケート（任意）</h2><p class="hint">回答はサービス改善・利用者層や支援傾向の統計分析に使用します。回答しないことによる不利益はありません。</p><label for="survey-gender">性別</label><select id="survey-gender"></select><label for="survey-region">お住まいの都道府県</label><select id="survey-region"></select><fieldset style="border:0;padding:0;margin:18px 0 0"><legend style="font-size:14px;font-weight:600">馬との関わり（複数選択可）</legend><div id="survey-interests"></div></fieldset><label for="survey-source">うまぴを知ったきっかけ</label><select id="survey-source"></select></div><p class="hint" style="margin-top:18px">入力内容は本人用の非公開データとして保存し、運営者用の画面では少人数の集計を非表示にします。任意回答は後から変更・削除できます。</p><button type="submit" id="survey-submit">保存してうまぴをはじめる</button><button type="button" id="survey-skip" class="secondary">任意項目をスキップ</button></form><button type="button" id="survey-cancel" class="link" hidden>戻る（保存しない）</button><button type="button" id="survey-logout" class="link">ログアウト</button><button type="button" id="survey-retry" class="secondary" hidden>再読み込み</button>';
+surveySection.innerHTML='<p class="hint">プロフィール設定</p><h2>あなたについて教えてください</h2><p class="hint">うまぴを安全に、もっと楽しめるサービスにするための情報です。</p><form id="survey-form"><label for="survey-year">生年月日 <span style="color:#8c5329">必須</span></label><div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px"><select id="survey-year" aria-label="生まれた年" required></select><select id="survey-month" aria-label="生まれた月" required></select><select id="survey-day" aria-label="生まれた日" required></select></div><p class="hint">年齢に応じた安全対策と年代別の統計分析のために使用します。ほかのユーザー・発信者には公開しません。年齢は自己申告です。</p><div id="survey-optional"><div class="separator"></div><h2 style="font-size:18px">簡単なアンケート（任意）</h2><p class="hint">回答はサービス改善・利用者層や支援傾向の統計分析に使用します。回答しないことによる不利益はありません。</p><label for="survey-gender">性別</label><select id="survey-gender"></select><label for="survey-region">お住まいの都道府県</label><select id="survey-region"></select><fieldset style="border:0;padding:0;margin:18px 0 0"><legend style="font-size:14px;font-weight:600">馬との関わり（複数選択可）</legend><div id="survey-interests"></div></fieldset><label for="survey-source">うまぴを知ったきっかけ</label><select id="survey-source"></select></div><p class="hint" style="margin-top:18px">入力内容は本人用の非公開データとして保存し、運営者用の画面では少人数の集計を非表示にします。生年月日とアンケートは初回の1回だけ登録できます。登録後に自分で変更することはできません。入力内容をよく確認してください。</p><button type="submit" id="survey-submit">保存してうまぴをはじめる</button><button type="button" id="survey-skip" class="secondary">任意項目をスキップ</button></form><button type="button" id="survey-logout" class="link">ログアウト</button><button type="button" id="survey-retry" class="secondary" hidden>再読み込み</button>';
 $('member').after(surveySection);
 const styleSurvey=document.createElement('style');styleSurvey.textContent='#survey-form select{width:100%;min-width:0;font:inherit;font-size:16px;min-height:48px;border:1px solid #9eafa3;border-radius:10px;padding:8px;background:white;color:#20362b}#survey-interests label{display:flex;align-items:center;gap:10px;margin:8px 0;padding:8px;border:1px solid #dce7df;border-radius:10px;font-weight:400;cursor:pointer}#survey-interests input{width:20px;min-height:20px;margin:0;accent-color:#285c43}';
 document.head.append(styleSurvey);
-const surveyEdit=document.createElement('button');surveyEdit.type='button';surveyEdit.className='secondary';surveyEdit.textContent='生年月日・アンケートを編集';
-$('logout').before(surveyEdit);
-let surveyProfile=null;
+
 function setOptions(el,values,placeholder){el.replaceChildren();const o=document.createElement('option');o.value='';o.textContent=placeholder;el.append(o);for(const v of values){const opt=document.createElement('option');opt.value=String(v);opt.textContent=String(v);el.append(opt);}}
 const today=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10);
 function updateSurveyDays(value=''){const y=Number($('survey-year').value),m=Number($('survey-month').value);setOptions($('survey-day'),Array.from({length:y&&m?new Date(Date.UTC(y,m,0)).getUTCDate():31},(_,i)=>i+1),'日');if(value)$('survey-day').value=String(value);}
@@ -64,29 +62,27 @@ async function surveyRequest(action,fields={}){
  if(!tokenReply.ok)throw Error('survey_token');const {token}=await tokenReply.json();
  if(typeof token!=='string'||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token))throw Error('survey_token');
  const response=await fetch('/api/posts',{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...fields})});
- if(!response.ok)throw Error('survey_request');return response.json();
+ const data=await response.json();if(!response.ok){const e=Error('survey_request');e.apiCode=data.error;throw e;}return data;
 }
 function fillSurvey(profile){
  const [y,m,d]=(profile?.birthDate||'').split('-');$('survey-year').value=y||'';$('survey-month').value=m?String(Number(m)):'';updateSurveyDays(d?Number(d):'');
  for(const k of ['gender','region','source'])$('survey-'+k).value=profile?.[k]||'';
  surveySection.querySelectorAll('input[name="survey-interest"]').forEach(el=>el.checked=Array.isArray(profile?.interests)&&profile.interests.includes(el.value));
 }
-function showSurvey(profile){
+function showSurvey(){
  $('guest').hidden=true;$('member').hidden=true;otpSection.hidden=true;resetSection.hidden=true;surveySection.hidden=false;
- $('survey-form').hidden=false;$('survey-retry').hidden=true;$('survey-cancel').hidden=!profile;
- $('survey-submit').textContent=profile?'変更を保存':'保存してうまぴをはじめる';$('survey-skip').textContent=profile?'任意回答をすべて削除':'任意項目をスキップ';
- fillSurvey(profile);
+ $('survey-form').hidden=false;$('survey-retry').hidden=true;
+ fillSurvey(null);
 }
 async function checkSurvey(){
- surveyProfile=null;surveySection.hidden=true;surveyEdit.hidden=true;
+ surveySection.hidden=true;fillSurvey(null);
  if(!user?.emailVerified)return;
  $('member').hidden=true;
  try{
-  const data=await surveyRequest('surveyGet');if(typeof data.complete!=='boolean'||(data.complete&&typeof data.profile?.birthDate!=='string'))throw Error('survey_data');
-  surveyProfile=data.profile||null;surveyEdit.hidden=false;
-  if(!data.complete){showSurvey(null);status('');}else{$('member').hidden=false;}
+  const data=await surveyRequest('surveyStatus');if(typeof data.complete!=='boolean')throw Error('survey_data');
+  if(!data.complete){showSurvey();status('');}else{$('member').hidden=false;}
  }catch{
-  surveySection.hidden=false;$('survey-form').hidden=true;$('survey-cancel').hidden=true;$('survey-retry').hidden=false;
+  surveySection.hidden=false;$('survey-form').hidden=true;$('survey-retry').hidden=false;
   status('プロフィール設定を確認できませんでした。再読み込みしてください。');throw Error('survey_check');
  }
 }
@@ -96,14 +92,17 @@ async function saveSurvey(skip){
  if(!y||!m||!d){status('生年月日を選択してください。');return;}
  const birthDate=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0');if(birthDate>today()){status('未来の生年月日は登録できません。');return;}
  const fields={birthDate,gender:skip?null:$('survey-gender').value||null,region:skip?null:$('survey-region').value||null,source:skip?null:$('survey-source').value||null,interests:skip?[]:Array.from(surveySection.querySelectorAll('input[name="survey-interest"]:checked'),c=>c.value)};
- const data=await surveyRequest('surveySave',fields);if(!data.complete||data.profile?.birthDate!==birthDate||['gender','region','source'].some(k=>(data.profile[k]||null)!==fields[k])||JSON.stringify([...(data.profile.interests||[])].sort())!==JSON.stringify([...fields.interests].sort()))throw Error('survey_saved');
- const existing=!!surveyProfile;surveyProfile=data.profile;fillSurvey(null);surveySection.hidden=true;$('member').hidden=false;surveyEdit.hidden=false;
- if(!existing){location.replace('/');return;}status('プロフィール設定を保存しました。');
+ if(!confirm('生年月日：'+y+'年'+m+'月'+d+'日\n'+(skip?'任意アンケートは回答せずに登録します。\n':'')+'登録後は自分で変更できません。入力内容に間違いはありませんか？'))return;
+ try{
+  const data=await surveyRequest('surveySave',fields);if(!data.complete||data.profile?.birthDate!==birthDate||['gender','region','source'].some(k=>(data.profile[k]||null)!==fields[k])||JSON.stringify([...(data.profile.interests||[])].sort())!==JSON.stringify([...fields.interests].sort()))throw Error('survey_saved');
+ }catch(e){
+  if(e.apiCode!=='survey_already_completed')throw e;
+  const checked=await surveyRequest('surveyStatus');if(checked.complete!==true)throw e;
+ }
+ fillSurvey(null);surveySection.hidden=true;$('member').hidden=false;location.replace('/');
 }
 $('survey-form').addEventListener('submit',e=>{e.preventDefault();run(()=>saveSurvey(false));});
 $('survey-skip').onclick=()=>run(()=>saveSurvey(true));
-$('survey-cancel').onclick=()=>{if(busy||!surveyProfile)return;fillSurvey(null);surveySection.hidden=true;$('member').hidden=false;status('');};
-surveyEdit.onclick=()=>{if(!busy&&user?.emailVerified&&surveyProfile)showSurvey(surveyProfile);};
 $('survey-retry').onclick=()=>location.reload();
 $('survey-logout').onclick=()=>run(async()=>{await fetch('/api/posts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clearVideoSession'}),cache:'no-store'}).catch(()=>{});const result=await auth.signOut();if(result.error)throw Error('logout');fillSurvey(null);await refresh();status('ログアウトしました。');});
 function showOtp(email){
