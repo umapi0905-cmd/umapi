@@ -26,10 +26,10 @@ const SUPPORT_HORSES={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ
 const supportEnabled=()=>process.env.VERCEL_GIT_COMMIT_REF==='demo'&&/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'');
 async function stripeTest(path,form,key){
  if(!supportEnabled())throw Error('test_disabled');
- const headers={Authorization:'Bearer '+process.env.STRIPE_TEST_SECRET_KEY};
+ const headers={Authorization:'Bearer '+process.env.STRIPE_TEST_SECRET_KEY,'Stripe-Version':'2026-11-18.endive'};
  if(form){headers['Content-Type']='application/x-www-form-urlencoded';headers['Idempotency-Key']=key;}
  const response=await fetch('https://api.stripe.com/v1/checkout/sessions'+path,{method:form?'POST':'GET',headers,...(form?{body:new URLSearchParams(form)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});
- if(!response.ok)throw Error('stripe_request');
+ if(!response.ok){const detail=await response.json().catch(()=>null);const safe=v=>typeof v==='string'&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(v)?v:'unknown';console.warn('stripe test request failed',response.status,safe(detail?.error?.type),safe(detail?.error?.code),safe(detail?.error?.param));throw Error('stripe_request');}
  const data=await response.json();if(data.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(data.id||''))throw Error('stripe_mode');return data;
 }
 function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(!row.stripe_session||session.id===row.stripe_session);}
@@ -267,7 +267,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,stripe_session,status,created_at FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
      if(!row||row.horse!==b.horse||Number(row.quantity)!==b.quantity||row.status!=='pending')return res.status(409).json({error:'order'});
      if(Date.now()-Date.parse(row.created_at)>23*3600000)return res.status(409).json({error:'order_expired'});
-     const form={'mode':'payment','payment_method_types[0]':'card','locale':'ja','client_reference_id':row.id,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'line_items[0][quantity]':String(row.quantity),'line_items[0][price_data][currency]':'jpy','line_items[0][price_data][unit_amount]':String(SUPPORT_PRICE),'line_items[0][price_data][product_data][name]':'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'へのにんじん','success_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=return','cancel_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=cancel'};
+     const form={'mode':'payment','allowed_payment_method_types[0]':'card','locale':'ja','client_reference_id':row.id,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'line_items[0][quantity]':String(row.quantity),'line_items[0][price_data][currency]':'jpy','line_items[0][price_data][unit_amount]':String(SUPPORT_PRICE),'line_items[0][price_data][product_data][name]':'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'へのにんじん','success_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=return','cancel_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=cancel'};
      const session=row.stripe_session?await stripeTest('/'+encodeURIComponent(row.stripe_session)):await stripeTest('',form,'umapi-demo-support-'+row.id);
      if(!validSupportSession(session,row))throw Error('stripe_mismatch');
      const linked=await sql`UPDATE public.umapi_demo_support_orders SET stripe_session=${session.id} WHERE id=${row.id} AND user_id=${id} AND (stripe_session IS NULL OR stripe_session=${session.id}) RETURNING id`;if(!linked.length)throw Error('stripe_link');
