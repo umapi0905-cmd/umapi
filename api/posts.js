@@ -336,7 +336,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(b.action==='surveyStatus'){const [row]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AS complete`;return res.status(200).json({complete:row?.complete===true});}
     if(b.action==='surveySave'){
      const p=validateSurvey(b);if(!p)return res.status(400).json({error:'survey_input'});
-     await sql`INSERT INTO public.umapi_demo_audience_profiles(user_id,birth_date,gender,region,interests,source) VALUES (${id},${p.birthDate}::date,${p.gender},${p.region},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(p.interests)}::jsonb)),${p.source}) ON CONFLICT(user_id) DO UPDATE SET birth_date=EXCLUDED.birth_date,gender=EXCLUDED.gender,region=EXCLUDED.region,interests=EXCLUDED.interests,source=EXCLUDED.source,updated_at=now()`;
+     // One registration per verified account. The primary key makes concurrent submissions safe.
+     const saved=await sql`INSERT INTO public.umapi_demo_audience_profiles(user_id,birth_date,gender,region,interests,source) VALUES (${id},${p.birthDate}::date,${p.gender},${p.region},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(p.interests)}::jsonb)),${p.source}) ON CONFLICT(user_id) DO NOTHING RETURNING user_id`;
+     if(!saved.length)return res.status(409).json({error:'survey_already_completed'});
     }
     const [p]=await sql`SELECT birth_date::text AS "birthDate",gender,region,interests,source FROM public.umapi_demo_audience_profiles WHERE user_id=${id}`;
     return res.status(200).json({complete:!!p,profile:p||null});
