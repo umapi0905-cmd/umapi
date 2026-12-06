@@ -73,6 +73,40 @@ async function attachDialogVideo(v,id,account,signal,current,status,mayPlay=()=>
  v.addEventListener('playing',onPlaying);v.addEventListener('error',onError);v.addEventListener('timeupdate',renew);
  try{await prepareVideoSession(account);if(!live())return;v.preload='auto';v.src=streamVideoUrl(id);status('再生ボタンを押してください。');attempt();}catch{if(live())await full();}
 }
+function supportDialog(title){
+ if(document.getElementById('umapi-support'))return null;
+ const d=document.createElement('dialog');d.id='umapi-support';d.style.cssText='width:min(440px,calc(100% - 24px));max-height:90dvh;overflow:auto;border:0;border-radius:20px;padding:20px;box-sizing:border-box;color:#193c30;background:#fff;font:inherit';
+ d.innerHTML='<header style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px"><b id="su-title"></b><button type="button" class="btn soft" aria-label="閉じる" id="su-close">×</button></header><p style="background:#fff4d9;border-radius:10px;padding:12px;color:#69451c;font-size:13px;font-weight:700">テスト環境：実際の請求・馬への支援は発生しません。本物のカード情報は入力しないでください。</p><div id="su-body"></div><p id="su-status" role="status" style="font-size:13px;white-space:pre-wrap"></p>';
+ const q=id=>d.querySelector('#su-'+id);q('title').textContent=title;q('close').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);d.showModal();return {d,q};
+}
+function supportMember(){const a=window.umapiAccount;if(a?.state==='member')return a;if(a?.state==='guest')location.href='/account';else if(typeof toast==='function')toast('アカウントを確認しています…');return null;}
+window.umapiOpenSupport=async function(horse){
+ const a=supportMember();if(!a||!Object.hasOwn(horseNames,horse))return;
+ const ui=supportDialog(horseNames[horse]+'ににんじんを贈る');if(!ui)return;const {d,q}=ui;
+ q('body').innerHTML='<div style="text-align:center;padding:12px 0"><span style="font-size:48px">🥕</span><h2 style="margin:6px 0">にんじん</h2><p>テスト価格：1個 ¥300</p></div><label for="su-quantity">個数</label><select id="su-quantity" style="width:100%;padding:12px;border:1px solid #ccd6cf;border-radius:10px;font:inherit">'+Array.from({length:10},(_,i)=>'<option value="'+(i+1)+'">'+(i+1)+'個</option>').join('')+'</select><div style="display:flex;justify-content:space-between;margin:18px 0;font-weight:700"><span>テスト合計</span><span id="su-total">¥300</span></div><button type="button" id="su-pay" class="btn primary block" disabled>Stripeでテスト決済</button><div style="font-size:13px;margin-top:14px;line-height:1.7"><b>テストカード</b><br>4242 4242 4242 4242<br>有効期限：未来の年月 / CVC：123<br>カード情報はStripeの画面だけで入力します。</div>';
+ const live=()=>d.open&&d.isConnected&&window.umapiAccount===a;let orderId=crypto.randomUUID(),enabled=false,busy=false,lockedQuantity=null;
+ q('quantity').onchange=()=>{q('total').textContent='¥'+(Number(q('quantity').value)*300).toLocaleString('ja-JP');};
+ q('status').textContent='テスト決済の接続を確認中…';
+ try{const state=await accountRequest('/api/posts',{action:'supportStatus'});if(!live())return;enabled=state.test===true&&state.enabled===true&&state.unitPrice===300;q('status').textContent=enabled?'':'Stripeのテスト環境を準備中です。まだ決済はできません。';q('pay').disabled=!enabled;}catch{if(live())q('status').textContent='接続を確認できませんでした。開き直してください。';}
+ q('pay').onclick=async()=>{if(!enabled||busy||!live())return;busy=true;q('pay').disabled=true;q('quantity').disabled=true;lockedQuantity??=Number(q('quantity').value);q('status').textContent='Stripeのテスト決済を準備中…';
+ try{const result=await accountRequest('/api/posts',{action:'supportCreate',id:orderId,horse,quantity:lockedQuantity});if(!live())return;if(result.test!==true||result.orderId!==orderId)throw Error('support');if(result.verify){d.close();void openSupportResult(orderId);return;}const url=new URL(result.url);if(url.protocol!=='https:'||url.hostname!=='checkout.stripe.com'||url.port||url.username||url.password)throw Error('support');location.assign(url.href);}catch{if(live()){q('status').textContent='決済画面を開けませんでした。同じ注文で再試行できます。';q('pay').disabled=false;}}finally{busy=false;}
+ };
+};
+async function openSupportResult(id){
+ const a=supportMember();if(!a||!/^[0-9a-f-]{36}$/i.test(id||''))return;
+ const ui=supportDialog('テスト支援の結果');if(!ui)return;const {d,q}=ui;q('status').textContent='Stripeに決済結果を確認中…';
+ try{const r=await accountRequest('/api/posts',{action:'supportVerify',id});if(!d.open||window.umapiAccount!==a)return;if(r.test!==true)throw Error('support');q('body').textContent=(horseNames[r.horse]||'推し馬')+'へのにんじん '+r.quantity+'個（テスト金額 ¥'+Number(r.amount).toLocaleString('ja-JP')+'）';q('status').textContent=r.status==='paid'?'テスト決済が完了しました。実際の請求はありません。':r.status==='expired'?'決済の有効期限が切れました。':'決済はまだ確認できていません。支援履歴から再確認できます。';}catch{if(d.open)q('status').textContent='決済結果を確認できませんでした。支援履歴から再確認してください。';}
+}
+window.umapiOpenSupportHistory=async function(){
+ const a=supportMember();if(!a)return;const ui=supportDialog('テスト支援履歴');if(!ui)return;const {d,q}=ui;q('status').textContent='読み込み中…';
+ try{const data=await accountRequest('/api/posts',{action:'supportHistory'});if(!d.open||window.umapiAccount!==a)return;if(data.test!==true||!Array.isArray(data.orders))throw Error('support');q('status').textContent=data.orders.length?'':'テスト支援履歴はまだありません。';
+ for(const r of data.orders){const item=document.createElement('div');item.style.cssText='border-bottom:1px solid #e3e9e4;padding:12px 0';const title=document.createElement('b');title.textContent=(horseNames[r.horse]||'推し馬')+' にんじん '+r.quantity+'個';const detail=document.createElement('p');detail.style.cssText='margin:6px 0;font-size:13px';detail.textContent='¥'+Number(r.amount).toLocaleString('ja-JP')+'（テスト）・'+(r.status==='paid'?'完了':r.status==='expired'?'期限切れ':'未確認')+'・'+new Date(r.created_at).toLocaleString('ja-JP');item.append(title,detail);if(r.status==='pending'){const button=document.createElement('button');button.className='btn soft sm';button.textContent='決済結果を確認';button.onclick=()=>{d.close();void openSupportResult(r.id);};item.append(button);}q('body').append(item);}
+ }catch{if(d.open)q('status').textContent='履歴を取得できませんでした。';}
+};
+function resumeSupportReturn(a){
+ if(window.umapiAccount!==a||a?.state!=='member')return;const u=new URL(location.href),id=u.searchParams.get('support_order');if(!id)return;
+ u.searchParams.delete('support_order');u.searchParams.delete('support_result');history.replaceState(null,'',u.href);void openSupportResult(id);
+}
 async function favoritesRequest(body){const data=await accountRequest('/api/favorites',body);if(!Array.isArray(data.favorites))throw Error('favorites');return data;}
 async function profileRequest(body){const data=await accountRequest('/api/profile',body);if(typeof data.profile?.bio!=='string'||typeof data.profile?.photo!=='string')throw Error('profile');return data.profile;}
 const safePhoto=value=>typeof value==='string'&&value.length<=180000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
@@ -118,6 +152,7 @@ async function syncAccount(){
       ]).then(show);
       void refreshNotifications(a,startupToken);
       void loadManagerMedia(a,startupToken).then(()=>resumeSharedReel(a));
+      resumeSupportReturn(a);
       await Promise.allSettled([feed,details]);
       return;
     }
