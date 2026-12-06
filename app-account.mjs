@@ -881,7 +881,7 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button></div>':'');if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><button type="button" id="umapi-feedback-open" class="btn soft block" style="margin-top:8px;width:100%">テスト利用アンケート（任意）</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-feedback">テスト利用アンケート結果</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
 function renderOwnerDashboard(body,data,loadAudience,loadBehavior,loadTrend){
@@ -1049,6 +1049,57 @@ function openOwnerListings(){
  const ui=supportDialog('掲載馬・発信者管理');if(!ui)return;const {d,q}=ui;
  mountOwnerListings(q('body'),body=>accountRequest('/api/posts',body),()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true);
 }
+const testFeedbackQuestions=[
+ ['ease','うまぴは使いやすかったですか？',['とても使いにくい','やや使いにくい','普通','使いやすい','とても使いやすい']],
+ ['returnIntent','正式版が公開されたら、また使いたいですか？',['使いたくない','あまり使いたくない','どちらともいえない','使いたい','ぜひ使いたい']],
+ ['recommend','馬好きの友人・知人に紹介したいですか？',['紹介したくない','あまり紹介したくない','どちらともいえない','紹介したい','ぜひ紹介したい']]
+];
+const testFeedbackChoices=[
+ ['supportIntent','実際に有料の応援ギフトが利用できる場合、支援したいと思いますか？',[['yes','支援したい'],['maybe','価格や内容によっては支援したい'],['no','支援するつもりはない'],['unknown','わからない・回答しない']]],
+ ['favorite','一番魅力を感じた機能は何ですか？',[['horse','推し馬検索・プロフィール'],['feed','写真・投稿'],['media','リール・ストーリー'],['community','ファン交流'],['gift','応援ギフト'],['dm','お礼メッセージ・動画'],['other','その他'],['unknown','特になし・回答しない']]]
+];
+function openTestFeedback(){
+ const a=window.umapiAccount;if(a?.state!=='member')return;
+ const ui=supportDialog('テスト利用アンケート');if(!ui)return;const {d,q}=ui;const live=()=>d.open&&d.isConnected&&window.umapiAccount===a;
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const done=()=>{q('body').replaceChildren(make('h3','ご協力ありがとうございます！'),make('p','アンケートは回答済みです。いただいたご意見を今後の改善に活かします。','font-size:13px;line-height:1.7'));q('status').textContent='';};
+ async function load(){
+  q('status').textContent='確認中…';q('body').replaceChildren();
+  try{const r=await accountRequest('/api/posts',{action:'feedbackStatus'});if(!live())return;if(typeof r.complete!=='boolean')throw Error('feedback');if(r.complete){done();return;}q('status').textContent='';draw();}
+  catch{if(!live())return;q('status').textContent='回答状況を確認できませんでした。';const retry=make('button','再試行');retry.type='button';retry.className='btn soft block';retry.onclick=()=>void load();q('body').append(retry);}
+ }
+ function draw(){
+  const form=make('form',undefined,'display:grid;gap:16px;margin:10px 0');form.append(make('p','テスト利用後の感想をお聞かせください（約1〜2分）。回答は任意・1アカウント1回です。サービス改善のため運営者が集計結果と自由記述を確認します。重複防止のため会員IDと紐付けて保存しますが、結果画面に氏名・メール・会員IDは表示しません。自由記述には個人情報を書かないでください。','font-size:13px;line-height:1.7'));
+  const fields={};function group(key,label,options){const fs=make('fieldset',undefined,'border:0;border-top:1px solid #dfe8e1;padding:12px 0 0;margin:0;min-width:0');fs.append(make('legend',label,'font-size:14px;font-weight:700;line-height:1.5'));fields[key]=[];for(const [value,text] of options){const l=make('label',undefined,'display:flex;gap:8px;align-items:center;padding:8px 0;font-size:14px');const input=make('input');input.type='radio';input.name='feedback-'+key;input.value=String(value);input.required=true;l.append(input,make('span',text));fs.append(l);fields[key].push(input);}form.append(fs);}
+  for(const [key,label,options] of testFeedbackQuestions)group(key,label,options.map((v,i)=>[i+1,v]));
+  for(const [key,label,options] of testFeedbackChoices)group(key,label,options);
+  const label=make('label','良かった点・改善してほしい点（任意）','font-size:14px;font-weight:700');const comment=make('textarea',undefined,'display:block;width:100%;box-sizing:border-box;min-height:100px;margin-top:8px;border:1px solid #ccd6cf;border-radius:9px;padding:10px;font:inherit;font-size:16px');comment.maxLength=1000;comment.placeholder='自由にご意見をお聞かせください';label.append(comment);form.append(label);
+  const submit=make('button','回答を送信する');submit.type='submit';submit.className='btn primary block';form.append(submit);let busy=false;
+  form.onsubmit=async e=>{e.preventDefault();if(!live()||busy)return;const payload={action:'feedbackSave',comment:comment.value.trim()};for(const [k,inputs] of Object.entries(fields)){const v=inputs.find(i=>i.checked)?.value;if(!v){q('status').textContent='すべての選択式の質問に回答してください。';return;}payload[k]=['ease','returnIntent','recommend'].includes(k)?Number(v):v;}if(!confirm('回答を送信しますか？ 送信後は変更できません。'))return;busy=true;submit.disabled=true;q('status').textContent='送信中…';try{const r=await accountRequest('/api/posts',payload);if(!live())return;if(r.complete!==true)throw Error('feedback');done();}catch(e){if(!live())return;if(e.apiCode==='feedback_already_completed'){done();return;}q('status').textContent='送信できませんでした。もう一度お試しください。';}finally{busy=false;submit.disabled=false;}};
+  q('body').append(form);
+ }
+ void load();
+}
+function openOwnerFeedback(){
+ const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
+ const ui=supportDialog('テスト利用アンケート結果');if(!ui)return;const {d,q}=ui;const live=()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true;
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ let busy=false;
+ async function load(page=1){
+  if(busy||!live())return;busy=true;q('body').replaceChildren();q('status').textContent='集計中…';
+  try{const data=await accountRequest('/api/posts',{action:'ownerFeedback',page});if(!live())return;const total=data.summary?.responses;if(data.test!==true||data.page!==page||!Number.isSafeInteger(total)||total<0||!Array.isArray(data.ratings)||!Array.isArray(data.choices)||!Array.isArray(data.comments)||!data.comments.every(c=>typeof c==='string'))throw Error('feedback');
+   const body=q('body');body.append(make('p','回答数 '+total.toLocaleString('ja-JP')+'件','font-size:22px;font-weight:700;margin:12px 0'),make('p','利用後の任意アンケートです。支援意向は回答者の意向であり、実際の購入率ではありません。','font-size:12px;color:#63716a;line-height:1.7'));
+   function section(title){const e=make('section',undefined,'border-top:1px solid #dfe8e1;padding-top:12px;margin-top:14px');e.append(make('b',title,'font-size:14px'));body.append(e);return e;}
+   function bar(parent,label,n){if(!Number.isSafeInteger(n)||n<0||n>total)throw Error('count');const line=make('div',undefined,'margin:8px 0;font-size:12px');line.append(make('div',label+'：'+n+'人（'+(total?Math.round(n/total*100):0)+'%）'));const track=make('div',undefined,'height:7px;border-radius:5px;background:#edf1ed;margin-top:4px');track.append(make('div',undefined,'height:7px;border-radius:5px;background:#548568;width:'+(total?n/total*100:0)+'%'));line.append(track);parent.append(line);}
+   const kinds={ease:'ease',returnIntent:'return_intent',recommend:'recommend',supportIntent:'support_intent',favorite:'favorite'};
+   for(const [key,label,opts] of testFeedbackQuestions){const k=kinds[key],sec=section(label),avg=data.summary[k];if(total&&(!Number.isFinite(avg)||avg<1||avg>5))throw Error('average');sec.append(make('p',total?'平均 '+Number(avg).toFixed(2)+' / 5':'回答なし','font-size:18px;font-weight:700;margin:7px 0'));opts.forEach((v,i)=>bar(sec,v,data.ratings.find(r=>r.kind===k&&Number(r.rating)===i+1)?.count??0));}
+   for(const [key,label,opts] of testFeedbackChoices){const sec=section(label);for(const [value,text] of opts)bar(sec,text,data.choices.find(r=>r.kind===kinds[key]&&r.choice===value)?.count??0);}
+   const comments=section('自由記述（個人名・会員IDは非表示）');if(!data.comments.length)comments.append(make('p','自由記述はありません。','font-size:12px;color:#63716a'));for(const c of data.comments)comments.append(make('p',c,'font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f8f5;border-radius:9px;padding:10px;margin:8px 0'));const nav=make('div',undefined,'display:flex;justify-content:space-between;align-items:center;gap:6px');for(const [label,next,disabled] of [['前へ',page-1,page<=1],['次へ',page+1,!data.hasMore||page>=10000]]){const b=make('button',label);b.type='button';b.className='btn soft sm';b.disabled=disabled;b.onclick=()=>void load(next);nav.append(b);}comments.append(nav,make('small',page+'ページ目（最大30件）'));
+   const refresh=make('button','最新情報に更新');refresh.type='button';refresh.className='btn soft block';refresh.onclick=()=>void load(1);body.append(refresh);q('status').textContent='';
+  }catch{if(!live())return;q('body').replaceChildren();q('status').textContent='結果を取得できませんでした。';const retry=make('button','再試行');retry.type='button';retry.className='btn soft block';retry.onclick=()=>void load(page);q('body').append(retry);}finally{busy=false;}
+ }
+ void load();
+}
 function openOwnerMembers(){
  const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
  const ui=supportDialog('ユーザー管理');if(!ui)return;const {d,q}=ui;
@@ -1101,7 +1152,7 @@ async function openManagerPanel(){
  const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
  document.body.append(d);d.showModal();void load();
 }
-document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-owner-open'))void openOwnerDashboard();if(e.target.closest?.('#umapi-owner-members'))openOwnerMembers();if(e.target.closest?.('#umapi-owner-listings'))openOwnerListings();if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-owner-open'))void openOwnerDashboard();if(e.target.closest?.('#umapi-owner-members'))openOwnerMembers();if(e.target.closest?.('#umapi-owner-listings'))openOwnerListings();if(e.target.closest?.('#umapi-feedback-open'))openTestFeedback();if(e.target.closest?.('#umapi-owner-feedback'))openOwnerFeedback();if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
 document.addEventListener('click',async e=>{
  const compose=e.target.closest?.('#umapi-compose-fan'),refresh=e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]');
  if(compose)openPostPicker(compose.dataset.horse||'');
