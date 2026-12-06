@@ -293,8 +293,9 @@ async function syncAccount(){
     const result=await auth.getSession();
     if(result.error) throw new Error('session');
     const user=result.data?.user;
+    const startupToken=user?.emailVerified?obtainAccountToken(true):null;
     if(user?.emailVerified){
-      const survey=await accountRequest('/api/posts',{action:'surveyStatus'},obtainAccountToken(true));
+      const survey=await accountRequest('/api/posts',{action:'surveyStatus'},startupToken);
       if(typeof survey.complete!=='boolean')throw Error('survey_status');
       if(!survey.complete){location.replace('/account');return;}
     }
@@ -302,8 +303,7 @@ async function syncAccount(){
     const a=window.umapiAccount;
     if(typeof render==='function')render();
     if(a.state==='member'){
-      const startupToken=obtainAccountToken(true);
-      // Share only the initial token request; interactive actions still verify the session.
+      // Reuse the verified startup token for the initial feed and profile checks.
       tokenPending=startupToken;
       startupToken.finally(()=>{if(tokenPending===startupToken)tokenPending=null;}).catch(()=>{});
       const show=()=>{if(window.umapiAccount===a&&typeof render==='function')render();};
