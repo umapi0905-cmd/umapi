@@ -24,8 +24,9 @@ let videoSession=null;
 async function prepareVideoSession(account){
  if(window.umapiAccount!==account||account?.state!=='member')throw Error('session');
  if(videoSession?.account===account&&(videoSession.pending||videoSession.expiresAt>Date.now()+30000))return videoSession.pending||videoSession.expiresAt;
- const state={account,expiresAt:0,pending:null};videoSession=state;
- state.pending=accountRequest('/api/posts',{action:'videoSession'}).then(data=>{if(videoSession!==state||window.umapiAccount!==account||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())throw Error('session');state.expiresAt=data.expiresAt;return state.expiresAt;}).finally(()=>{state.pending=null;});return state.pending;
+ if(videoSession?.account===account&&videoSession.retryAfter>Date.now())throw Error('session_retry');
+ const state={account,expiresAt:0,pending:null,retryAfter:0};videoSession=state;
+ state.pending=accountRequest('/api/posts',{action:'videoSession'}).then(data=>{if(videoSession!==state||window.umapiAccount!==account||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())throw Error('session');state.expiresAt=data.expiresAt;return state.expiresAt;}).catch(e=>{state.retryAfter=Date.now()+15000;throw e;}).finally(()=>{state.pending=null;});return state.pending;
 }
 const streamVideoUrl=id=>'/api/posts?video='+encodeURIComponent(id)+'&stream=1';
 async function fetchFullVideo(id,signal,token){const jwt=await (token||tokenPending||obtainAccountToken());if(signal.aborted)throw Error('aborted');const response=await fetch('/api/posts?video='+encodeURIComponent(id),{headers:{Authorization:'Bearer '+jwt},cache:'no-store',signal});if(!response.ok||!isPhoneVideoResponse(response))throw Error('video');const file=await response.blob();if(!file.size||file.size>PHONE_VIDEO_MAX||signal.aborted)throw Error('video');return file;}
@@ -207,8 +208,8 @@ function mountReels(app){
   if(!alive()||document.hidden||active!==i||userPaused)return;
   const v=vid(i),entry=cache.get(i);if(!entry?.url)return;
   v.muted=muted;v.playsInline=true;const rev=revision;
-  try{await v.play();if(revision!==rev)return;if(!alive()||active!==i||document.hidden||userPaused){v.pause();return;}setStatus(i,'');}
-  catch(e){if(revision===rev&&alive()&&active===i&&!document.hidden&&!userPaused){if(entry.streaming&&e?.name==='NotSupportedError'){fallbackStream(i);return;}if(e?.name==='AbortError')return;userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
+  try{await v.play();if(revision!==rev||cache.get(i)!==entry)return;if(!alive()||active!==i||document.hidden||userPaused){v.pause();return;}setStatus(i,'');}
+  catch(e){if(revision===rev&&alive()&&active===i&&cache.get(i)===entry&&!document.hidden&&!userPaused){if(entry.streaming&&e?.name==='NotSupportedError'){fallbackStream(i);return;}if(e?.name==='AbortError')return;userPaused=true;setStatus(i,muted?'再生ボタンを押してください。':'音声付き再生を開始するには、再生ボタンを押してください。');}}
   paint();
  }
  function load(i,prefetch=false){
@@ -246,7 +247,7 @@ function mountReels(app){
  player.addEventListener('playing',()=>{const i=active;if(i>=0&&alive()&&!document.hidden&&!userPaused){setStatus(i,'');load(i+1,true);}});
  player.addEventListener('timeupdate',()=>{if(active>=0&&alive()&&!document.hidden&&!userPaused&&cache.get(active)?.streaming&&videoSession?.expiresAt<Date.now()+30000)void prepareVideoSession(account).catch(()=>{});});
  player.addEventListener('ended',()=>{const i=active;if(i<0||!alive()||document.hidden||userPaused)return;player.currentTime=0;void play(i);});
- player.addEventListener('play',()=>{if(active<0||document.hidden||!alive())player.pause();else{setStatus(active,'');paint();}});
+ player.addEventListener('play',()=>{if(active<0||document.hidden||!alive())player.pause();else{if(player.readyState>=3)setStatus(active,'');paint();}});
  player.addEventListener('pause',()=>{if(active>=0)paint();});
  player.addEventListener('error',()=>{const i=active;if(i>=0&&alive()&&cache.get(i)?.url&&player.error){if(cache.get(i).streaming){fallbackStream(i);return;}evict(i);setStatus(i,'この端末で動画を再生できません。',true);}});
  slides.forEach((slide,i)=>{
