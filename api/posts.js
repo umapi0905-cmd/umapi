@@ -43,9 +43,9 @@ function supportPolicyInput(value){
  const clean={};for(const k of SUPPORT_KINDS){const p=value[k];if(!p||typeof p.open!=='boolean'||!(p.limit===null||Number.isInteger(p.limit)&&p.limit>=1&&p.limit<=10000))return null;clean[k]={open:k==='bouquet'?p.open:true,limit:k==='bouquet'?p.limit:null};}return clean;
 }
 async function supportAvailability(sql,horse){
- const [policy]=await sql`SELECT settings FROM public.umapi_demo_support_policy WHERE horse=${horse}`;
+ const [policy]=await sql`SELECT (settings->'bouquet'->>'open')::boolean AS bouquet_open,(settings->'bouquet'->>'limit')::integer AS bouquet_limit FROM public.umapi_demo_support_policy WHERE horse=${horse}`;
  const counts=await sql`SELECT gift_kind,count(*)::int AS used FROM public.umapi_demo_support_orders WHERE horse=${horse} AND status IN ('pending','paid') AND created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo') GROUP BY gift_kind`;
- const settings=supportPolicyInput(policy?.settings)||Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{open:true,limit:null}]));
+ const settings={carrot:{open:true,limit:null},basket:{open:true,limit:null},bouquet:{open:policy?.bouquet_open!==false,limit:policy?.bouquet_limit==null?null:Number(policy.bouquet_limit)}};
  const result={};for(const k of SUPPORT_KINDS){const p=settings[k],used=Number(counts.find(r=>r.gift_kind===k)?.used||0);result[k]={...p,used,available:p.open&&(p.limit===null||used<p.limit)};}return result;
 }
 let cachedJwks=null,cachedJwksUrl='';
@@ -299,13 +299,14 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(b.action==='supportStatus'){
      if(!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'input'});
      const policy=await supportAvailability(sql,b.horse);
-     return res.status(200).json({enabled:supportEnabled(),test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
+     return res.status(200).json({enabled:supportEnabled(),test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
     }
     if(b.action==='supportPolicySave'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
      const settings=supportPolicyInput(b.settings);if(!settings)return res.status(400).json({error:'input'});
      await sql`INSERT INTO public.umapi_demo_support_policy(horse,settings) VALUES (${b.horse},${JSON.stringify(settings)}::jsonb) ON CONFLICT(horse) DO UPDATE SET settings=EXCLUDED.settings`;
-     return res.status(200).json({test:true,policy:await supportAvailability(sql,b.horse)});
+     const policy=await supportAvailability(sql,b.horse);if(policy.bouquet.limit!==settings.bouquet.limit||policy.bouquet.open!==settings.bouquet.open)return res.status(409).json({error:'policy_not_saved'});
+     return res.status(200).json({test:true,policy});
     }
     if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
     if(b.action==='supportManager'){
