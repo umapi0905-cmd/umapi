@@ -82,7 +82,8 @@ replaceOnce("    root.innerHTML=body; return;", "    root.innerHTML=body; root.q
 
 const end='</body>';
 if(original.split(end).length!==2)throw new Error('Body anchor not unique');
-original=original.replace(end,'<script type="module" src="/app-account.bundle.js"></script>'+end);
+const accountVersion=/^[a-f0-9]{40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?'?v='+process.env.VERCEL_GIT_COMMIT_SHA.slice(0,12):'';
+original=original.replace(end,'<script type="module" src="/app-account.bundle.js'+accountVersion+'"></script>'+end);
 fs.writeFileSync(path.join(out,'index.html'),original);
 for(const file of ['account.html','umapi-data-source-cleanup.html']) fs.copyFileSync(path.join(__dirname,file),path.join(out,file));
 fs.cpSync(path.join(__dirname,'media'),path.join(out,'media'),{recursive:true});
