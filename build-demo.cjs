@@ -85,5 +85,7 @@ if(original.split(end).length!==2)throw new Error('Body anchor not unique');
 const accountVersion=/^[a-f0-9]{40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?'?v='+process.env.VERCEL_GIT_COMMIT_SHA.slice(0,12):'';
 original=original.replace(end,'<script type="module" src="/app-account.bundle.js'+accountVersion+'"></script>'+end);
 fs.writeFileSync(path.join(out,'index.html'),original);
-for(const file of ['account.html','umapi-data-source-cleanup.html']) fs.copyFileSync(path.join(__dirname,file),path.join(out,file));
+const accountHtml=fs.readFileSync(path.join(__dirname,'account.html'),'utf8').replace('/auth.bundle.js','/auth.bundle.js'+accountVersion).replace('デモ版｜投稿・支援履歴の保存は準備中です。','デモ版｜実際の決済・送金は行いません。');
+fs.writeFileSync(path.join(out,'account.html'),accountHtml);
+fs.copyFileSync(path.join(__dirname,'umapi-data-source-cleanup.html'),path.join(out,'umapi-data-source-cleanup.html'));
 fs.cpSync(path.join(__dirname,'media'),path.join(out,'media'),{recursive:true});
