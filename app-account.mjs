@@ -881,7 +881,7 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button></div>':'');if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
 function renderOwnerDashboard(body,data,loadAudience,loadBehavior,loadTrend){
@@ -993,6 +993,35 @@ function mountOwnerSupportTrend(panel,request,live){
  }
  for(const el of [period,horse,gift])el.onchange=()=>void load();void load();
 }
+function mountOwnerMembers(panel,request,live){
+ const make=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const summary=make('div',undefined,'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0');
+ const form=make('form',undefined,'display:grid;gap:8px;margin:12px 0');
+ const search=make('input',undefined,'width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccd6cf;border-radius:10px');search.type='search';search.placeholder='表示名・会員ID・メールアドレス';search.maxLength=100;search.setAttribute('aria-label','ユーザー検索');search.autocomplete='off';
+ const filter=make('select',undefined,'font:inherit;padding:10px;border:1px solid #ccd6cf;border-radius:10px;width:100%;background:#fff');filter.setAttribute('aria-label','登録状況');for(const [v,t] of [['all','すべての会員'],['complete','初回登録完了'],['incomplete','初回登録未完了']]){const o=make('option',t);o.value=v;filter.append(o);}
+ const go=make('button','検索・更新');go.type='submit';go.className='btn primary block';form.append(search,filter,go);
+ const results=make('div');results.setAttribute('aria-live','polite');
+ panel.append(make('p','メール認証済み会員の一覧です。表示名・会員ID・メールアドレス（完全一致）で検索できます。メールアドレス、生年月日、アンケートの回答、個別の閲覧・決済履歴は表示しません。','font-size:12px;line-height:1.7;color:#63716a'),summary,form,results);
+ let revision=0,page=1,query={search:'',filter:'all'};
+ const count=n=>Number.isSafeInteger(n)&&n>=0;
+ function tile(label,n){const e=make('div',undefined,'padding:10px;border:1px solid #dfe8e1;border-radius:10px');e.append(make('small',label,'font-size:11px;color:#63716a'),make('strong',n.toLocaleString('ja-JP')+'人','display:block;font-size:21px;margin:5px 0'));return e;}
+ async function load(nextPage){
+  const seq=++revision;results.replaceChildren(make('p','ユーザー情報を取得中…'));go.disabled=true;
+  try{const data=await request({action:'ownerMembers',...query,page:nextPage});if(!live()||!panel.isConnected||seq!==revision)return;
+   if(data?.test!==true||data.page!==nextPage||typeof data.hasMore!=='boolean'||!count(data.summary?.total)||!count(data.summary?.complete)||data.summary.complete>data.summary.total||!Array.isArray(data.members)||data.members.length>30||!data.members.every(m=>validMemberId(m.id)&&typeof m.name==='string'&&typeof m.complete==='boolean'&&typeof m.owner==='boolean'&&Array.isArray(m.horses)&&m.horses.every(h=>Object.hasOwn(horseNames,h))))throw Error('members_data');
+   page=nextPage;summary.replaceChildren(tile('メール認証済み',data.summary.total),tile('初回登録完了',data.summary.complete));results.replaceChildren();
+   if(!data.members.length)results.append(make('p','該当する会員はいません。','font-size:13px;color:#63716a;padding:10px 0'));
+   for(const m of data.members){const card=make('div',undefined,'border:1px solid #dfe8e1;border-radius:11px;padding:12px;margin:8px 0;overflow-wrap:anywhere');card.append(make('b',m.name||'うまぴユーザー','font-size:15px'),make('p',m.owner?'経営者'+(m.horses.length?'・馬の管理者':''):m.horses.length?'馬の管理者':'一般ユーザー','font-size:12px;color:#286348;margin:5px 0'),make('p',m.complete?'初回登録完了':'初回登録未完了','font-size:12px;color:#63716a;margin:5px 0'));if(m.horses.length)card.append(make('p','担当馬：'+m.horses.map(h=>horseNames[h]).join('、'),'font-size:12px;margin:5px 0'));card.append(make('small','会員ID：'+m.id,'font-size:10px;color:#63716a;user-select:text'));results.append(card);}
+   const nav=make('div',undefined,'display:flex;align-items:center;justify-content:space-between;gap:6px;margin:12px 0');const prev=make('button','前へ'),next=make('button','次へ');for(const b of [prev,next]){b.type='button';b.className='btn soft sm';}prev.disabled=page<=1;next.disabled=!data.hasMore||page>=10000;prev.onclick=()=>void load(page-1);next.onclick=()=>void load(page+1);nav.append(prev,make('small',page+'ページ目（最大30人）'),next);results.append(nav);
+  }catch{if(!live()||!panel.isConnected||seq!==revision)return;results.replaceChildren(make('p','ユーザー情報を取得できませんでした。'));const retry=make('button','再試行');retry.type='button';retry.className='btn soft block';retry.onclick=()=>void load(nextPage);results.append(retry);}finally{if(live()&&panel.isConnected&&seq===revision)go.disabled=false;}
+ }
+ form.onsubmit=e=>{e.preventDefault();query={search:search.value.trim(),filter:filter.value};void load(1);};filter.onchange=()=>{query={search:search.value.trim(),filter:filter.value};void load(1);};void load(1);
+}
+function openOwnerMembers(){
+ const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
+ const ui=supportDialog('ユーザー管理');if(!ui)return;const {d,q}=ui;
+ mountOwnerMembers(q('body'),body=>accountRequest('/api/posts',body),()=>d.open&&d.isConnected&&window.umapiAccount===a&&a.platformOwner===true);
+}
 async function openOwnerDashboard(){
  const a=window.umapiAccount;if(a?.state!=='member'||a.platformOwner!==true)return;
  const ui=supportDialog('うまぴ 経営ダッシュボード');if(!ui)return;const {d,q}=ui;
@@ -1040,7 +1069,7 @@ async function openManagerPanel(){
  const b=e.target.closest('[data-manager-delete]');if(!b||busy||!confirm('この管理者投稿を削除しますか？'))return;busy=true;b.disabled=true;try{const ok=await refreshPosts({action:'delete',id:b.dataset.managerDelete});if(!ok)throw Error('delete');}catch{if(current())q('status').textContent='削除できませんでした。再試行してください。';}finally{busy=false;if(current())await load();}};
  document.body.append(d);d.showModal();void load();
 }
-document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-owner-open'))void openOwnerDashboard();if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
+document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-owner-open'))void openOwnerDashboard();if(e.target.closest?.('#umapi-owner-members'))openOwnerMembers();if(e.target.closest?.('#umapi-manager-open'))void openManagerPanel();const direct=e.target.closest?.('[data-direct-support]');if(direct)void openManagerSupport(direct.dataset.directSupport);});
 document.addEventListener('click',async e=>{
  const compose=e.target.closest?.('#umapi-compose-fan'),refresh=e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]');
  if(compose)openPostPicker(compose.dataset.horse||'');
