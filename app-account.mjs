@@ -317,6 +317,9 @@ async function syncAccount(){
     const user=result.data?.user;
     const startupToken=user?.emailVerified?obtainAccountToken(true):null;
     if(user?.emailVerified){
+      const legal=await accountRequest('/api/posts',{action:'legalStatus'},startupToken);
+      if(typeof legal.accepted!=='boolean')throw Error('legal_status');
+      if(!legal.accepted){location.replace('/account');return;}
       const survey=await accountRequest('/api/posts',{action:'surveyStatus'},startupToken);
       if(typeof survey.complete!=='boolean')throw Error('survey_status');
       if(!survey.complete){location.replace('/account');return;}
@@ -881,7 +884,7 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><button type="button" id="umapi-feedback-open" class="btn soft block" style="margin-top:8px;width:100%">テスト利用アンケート（任意）</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/account" style="text-decoration:underline">データの取り扱い</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-feedback">テスト利用アンケート結果</button></div>':'');if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><button type="button" id="umapi-feedback-open" class="btn soft block" style="margin-top:8px;width:100%">テスト利用アンケート（任意）</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/legal" style="text-decoration:underline">利用規約・プライバシーポリシー</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-feedback">テスト利用アンケート結果</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
 function renderOwnerDashboard(body,data,loadAudience,loadBehavior,loadTrend){

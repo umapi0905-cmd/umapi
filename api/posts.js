@@ -122,12 +122,6 @@ module.exports = async function(req,res){
   const rows=await sql`SELECT id::text AS id,email FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
   const id=rows[0].id,managerHorses=assignedHorses(rows[0].email),platformOwner=isPlatformOwner(rows[0].email);
-  if(req.method==='POST'&&req.body?.action==='videoSession'){
-   if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
-   const exp=Math.min(Date.now()+120000,Number(payload.exp)*1000);if(!Number.isSafeInteger(exp)||exp<=Date.now())return res.status(401).json({error:'auth'});
-   res.setHeader('Set-Cookie',STREAM_COOKIE+'='+streamTicket(id,exp)+streamCookieAttrs+'; Max-Age='+Math.max(1,Math.floor((exp-Date.now())/1000)));
-   return res.status(200).json({expiresAt:exp});
-  }
   stage='table';
   if(!schemaReady){schemaReady=sql.transaction([  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_posts (id uuid PRIMARY KEY, user_id text NOT NULL, horse_id text NOT NULL CHECK(horse_id IN ('solaris','dorado','meisa')), body text NOT NULL, photo text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_reports (post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE, user_id text NOT NULL, created_at timestamptz DEFAULT now(), PRIMARY KEY(post_id,user_id))`,
@@ -147,6 +141,7 @@ module.exports = async function(req,res){
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_media_days_day_idx ON public.umapi_demo_media_days(day,kind,horse)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_listing_drafts (id uuid PRIMARY KEY,horse_name text NOT NULL CHECK(char_length(horse_name) BETWEEN 1 AND 60),organization text NOT NULL CHECK(char_length(organization) BETWEEN 1 AND 100),manager_id text,notes text NOT NULL DEFAULT '' CHECK(char_length(notes)<=500),created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_test_feedback (user_id text PRIMARY KEY,ease integer NOT NULL CHECK(ease BETWEEN 1 AND 5),return_intent integer NOT NULL CHECK(return_intent BETWEEN 1 AND 5),recommend integer NOT NULL CHECK(recommend BETWEEN 1 AND 5),support_intent text NOT NULL CHECK(support_intent IN ('yes','maybe','no','unknown')),favorite text NOT NULL CHECK(favorite IN ('horse','feed','media','community','gift','dm','other','unknown')),comment text NOT NULL DEFAULT '' CHECK(char_length(comment)<=1000),created_at timestamptz NOT NULL DEFAULT now())`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_legal_acceptances (user_id text NOT NULL,version text NOT NULL,accepted_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(user_id,version))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
@@ -172,6 +167,23 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_comment_reports (comment_id uuid NOT NULL REFERENCES public.umapi_demo_post_comments(id) ON DELETE CASCADE,user_id text NOT NULL,PRIMARY KEY(comment_id,user_id))`,
 sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES ('00000000-0000-4000-8000-000000000001','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000002','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000003','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000004','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000005','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000006','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000007','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000008','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000009','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000010','system:daily','meisa','','') ON CONFLICT DO NOTHING`,
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
+  if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
+   const version='demo-2026-12-07-v1',action=req.method==='POST'?req.body?.action:null;
+   if(action==='legalAccept'){
+    if(req.body.version!==version||req.body.agree!==true)return res.status(400).json({error:'legal_version'});
+    await sql`INSERT INTO public.umapi_demo_legal_acceptances(user_id,version) VALUES(${id},${version}) ON CONFLICT DO NOTHING`;
+   }
+   const [legal]=await sql`SELECT accepted_at FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${version}`;
+   if(action==='legalStatus'||action==='legalAccept')return res.status(200).json({version,accepted:!!legal,acceptedAt:legal?.accepted_at??null});
+   // Preserve reconciliation/cancellation and past order access even if consent has not yet been given.
+   if(!legal&&!['supportVerify','supportCancel','supportHistory'].includes(action))return res.status(403).json({error:'legal_required',version});
+  }
+  if(req.method==='POST'&&req.body?.action==='videoSession'){
+   if(!videoEnabled())return res.status(503).json({error:'video_disabled'});
+   const exp=Math.min(Date.now()+120000,Number(payload.exp)*1000);if(!Number.isSafeInteger(exp)||exp<=Date.now())return res.status(401).json({error:'auth'});
+   res.setHeader('Set-Cookie',STREAM_COOKIE+'='+streamTicket(id,exp)+streamCookieAttrs+'; Max-Age='+Math.max(1,Math.floor((exp-Date.now())/1000)));
+   return res.status(200).json({expiresAt:exp});
+  }
   stage='write';
   // Like history is private to the verified account. Only currently visible posts are returned.
   if(req.method==='GET'&&req.query?.likedPosts==='1'){

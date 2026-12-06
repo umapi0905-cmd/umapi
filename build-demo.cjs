@@ -87,5 +87,6 @@ original=original.replace(end,'<script type="module" src="/app-account.bundle.js
 fs.writeFileSync(path.join(out,'index.html'),original);
 const accountHtml=fs.readFileSync(path.join(__dirname,'account.html'),'utf8').replace('/auth.bundle.js','/auth.bundle.js'+accountVersion).replace('デモ版｜投稿・支援履歴の保存は準備中です。','デモ版｜実際の決済・送金は行いません。');
 fs.writeFileSync(path.join(out,'account.html'),accountHtml);
+fs.copyFileSync(path.join(__dirname,'legal.html'),path.join(out,'legal.html'));
 fs.copyFileSync(path.join(__dirname,'umapi-data-source-cleanup.html'),path.join(out,'umapi-data-source-cleanup.html'));
 fs.cpSync(path.join(__dirname,'media'),path.join(out,'media'),{recursive:true});

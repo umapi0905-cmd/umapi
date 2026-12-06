@@ -18,6 +18,10 @@ module.exports = async function(req,res){
   const rows=await sql`SELECT id::text AS id FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
   const id=rows[0].id;
+  if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
+   const [legal]=await sql`SELECT 1 FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${'demo-2026-12-07-v1'}`;
+   if(!legal)return res.status(403).json({error:'legal_required'});
+  }
   stage='table';
   await sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_favorites (user_id text NOT NULL, horse_id text NOT NULL CHECK (horse_id IN ('solaris','dorado','meisa')), followed_at timestamptz DEFAULT now(), PRIMARY KEY(user_id,horse_id))`;
   await sql`ALTER TABLE public.umapi_demo_favorites ADD COLUMN IF NOT EXISTS followed_at timestamptz`;

@@ -45,6 +45,26 @@ const surveySection=document.createElement('section');
 surveySection.hidden=true;
 surveySection.innerHTML='<p class="hint">プロフィール設定</p><h2>あなたについて教えてください</h2><p class="hint">うまぴを安全に、もっと楽しめるサービスにするための情報です。</p><form id="survey-form"><label for="survey-year">生年月日 <span style="color:#8c5329">必須</span></label><div style="display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px"><select id="survey-year" aria-label="生まれた年" required></select><select id="survey-month" aria-label="生まれた月" required></select><select id="survey-day" aria-label="生まれた日" required></select></div><p class="hint">年齢に応じた安全対策と年代別の統計分析のために使用します。ほかのユーザー・発信者には公開しません。年齢は自己申告です。テスト版では18歳未満の方は応援ギフトの購入ができません。</p><div id="survey-optional"><div class="separator"></div><h2 style="font-size:18px">簡単なアンケート（任意）</h2><p class="hint">回答はサービス改善・利用者層や支援傾向の統計分析に使用します。回答しないことによる不利益はありません。</p><label for="survey-gender">性別</label><select id="survey-gender"></select><label for="survey-region">お住まいの都道府県</label><select id="survey-region"></select><fieldset style="border:0;padding:0;margin:18px 0 0"><legend style="font-size:14px;font-weight:600">馬との関わり（複数選択可）</legend><div id="survey-interests"></div></fieldset><label for="survey-source">うまぴを知ったきっかけ</label><select id="survey-source"></select></div><p class="hint" style="margin-top:18px">入力内容は本人用の非公開データとして保存し、運営者用の画面では少人数の集計を非表示にします。生年月日とアンケートは初回の1回だけ登録できます。登録後に自分で変更することはできません。入力内容をよく確認してください。</p><button type="submit" id="survey-submit">保存してうまぴをはじめる</button><button type="button" id="survey-skip" class="secondary">任意項目をスキップ</button></form><button type="button" id="survey-logout" class="link">ログアウト</button><button type="button" id="survey-retry" class="secondary" hidden>再読み込み</button>';
 $('member').after(surveySection);
+const legalSection=document.createElement('section');legalSection.hidden=true;
+legalSection.innerHTML='<h2>テスト利用前の確認</h2><p class="hint">うまぴのモニターテストに参加する前に、利用規約とプライバシーポリシーをご確認ください。</p><p><a href="/legal#terms" target="_blank" rel="noopener">テスト利用規約を読む ↗</a></p><p><a href="/legal#privacy" target="_blank" rel="noopener">プライバシーポリシーを読む ↗</a></p><p class="hint">本物のカード情報は入力しないでください。実際の請求・送金はありません。18歳未満の方は保護者の同意のもと無料機能のみご利用ください。</p><form id="legal-form"><label style="display:flex;align-items:flex-start;gap:10px;line-height:1.6"><input id="legal-agree" type="checkbox" required style="width:20px;min-height:20px;flex:none;accent-color:#285c43">利用規約とプライバシーポリシーを確認し、同意します。</label><button type="submit">同意して進む</button></form><button id="legal-retry" type="button" class="secondary" hidden>再読み込み</button><button id="legal-logout" type="button" class="link">同意せずログアウト</button>';
+$('member').after(legalSection);
+let legalVersion='';
+async function checkLegal(){
+ legalSection.hidden=true;$('legal-agree').checked=false;legalVersion='';
+ if(!user?.emailVerified)return true;
+ $('member').hidden=true;surveySection.hidden=true;
+ try{const data=await surveyRequest('legalStatus');if(typeof data.accepted!=='boolean'||typeof data.version!=='string'||!data.version)throw Error('legal_status');legalVersion=data.version;
+  if(data.accepted)return true;
+  legalSection.hidden=false;$('legal-form').hidden=false;$('legal-retry').hidden=true;status('');return false;
+ }catch{legalSection.hidden=false;$('legal-form').hidden=true;$('legal-retry').hidden=false;status('規約への同意状況を確認できません。再読み込みしてください。');return false;}
+}
+$('legal-form').addEventListener('submit',e=>{e.preventDefault();run(async()=>{
+ if(!user?.emailVerified||!legalVersion||!$('legal-agree').checked||legalSection.hidden)return;
+ const r=await surveyRequest('legalAccept',{version:legalVersion,agree:true});if(r.accepted!==true||r.version!==legalVersion)throw Error('legal_accept');
+ legalSection.hidden=true;await checkSurvey();if(!surveySection.hidden)return;location.replace('/');
+});});
+$('legal-retry').onclick=()=>location.reload();
+$('legal-logout').onclick=()=>run(async()=>{await fetch('/api/posts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clearVideoSession'}),cache:'no-store'}).catch(()=>{});const r=await auth.signOut();if(r.error)throw Error('logout');await refresh();status('ログアウトしました。');});
 const styleSurvey=document.createElement('style');styleSurvey.textContent='#survey-form select{width:100%;min-width:0;font:inherit;font-size:16px;min-height:48px;border:1px solid #9eafa3;border-radius:10px;padding:8px;background:white;color:#20362b}#survey-interests label{display:flex;align-items:center;gap:10px;margin:8px 0;padding:8px;border:1px solid #dce7df;border-radius:10px;font-weight:400;cursor:pointer}#survey-interests input{width:20px;min-height:20px;margin:0;accent-color:#285c43}';
 document.head.append(styleSurvey);
 
@@ -110,7 +130,7 @@ function showOtp(email){
   $('otp-email').value=pendingEmail; $('otp-email').readOnly=!!pendingEmail;
   $('otp-code').value='';
   $('password').value='';
-  $('guest').hidden=true; $('member').hidden=true; surveySection.hidden=true; otpSection.hidden=false;
+  $('guest').hidden=true; $('member').hidden=true; surveySection.hidden=true; legalSection.hidden=true; otpSection.hidden=false;
   status('');
   $('otp-code').focus();
 }
@@ -129,7 +149,7 @@ function setMode(){
 async function refresh(){
   const result=await auth.getSession();
   if(result.error) throw new Error('session');
-  user=result.data?.user??null;
+  user=result.data?.user??null;surveySection.hidden=true;legalSection.hidden=true;
   resetSection.hidden=true; otpSection.hidden=true; $('guest').hidden=!!user; $('member').hidden=!user;
   $('member-name').textContent=user?.name??'';
   $('member-avatar').textContent=Array.from(user?.name||'馬')[0];
@@ -138,7 +158,7 @@ async function refresh(){
   $('member-resend').hidden=!!user?.emailVerified;
   closeEdit();
   $('password').value='';
-  await checkSurvey();
+  if(await checkLegal())await checkSurvey();
   return user;
 }
 async function run(fn){
