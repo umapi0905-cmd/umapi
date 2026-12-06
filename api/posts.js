@@ -2,6 +2,7 @@ const { neon } = require('@neondatabase/serverless');
 let schemaReady=null;
 const VIDEO_MAX=100000000,VIDEO_BUDGET=600000000;
 const VIDEO_TYPES=['video/mp4','video/quicktime'];
+const validPoster=v=>typeof v==='string'&&v.length<=48000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
 const MANAGED_HORSES=['solaris','dorado','meisa'];
 function assignedHorses(email){
  if(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||typeof email!=='string')return [];
@@ -60,6 +61,7 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS edited_at timestamptz`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS extra_photos text[] NOT NULL DEFAULT ARRAY[]::text[]`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_path text NOT NULL DEFAULT ''`,
+  sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_poster text NOT NULL DEFAULT ''`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS managed_horse text`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS reel_at timestamptz`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS story_until timestamptz`,
@@ -238,6 +240,16 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(req.method==='POST'){
    const b=req.body||{};
    if(b.action==='edit')return res.status(403).json({error:'editing_disabled'});
+   if(b.action==='videoPosters'){
+    if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>8||!b.ids.every(uuid))return res.status(400).json({error:'input'});
+    const posters=await sql`SELECT p.id::text AS id,p.video_poster AS poster FROM public.umapi_demo_posts p WHERE p.id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(b.ids)}::jsonb)) AND p.video_path<>'' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR p.reel_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
+    return res.status(200).json({posters});
+   }
+   if(b.action==='setVideoPoster'){
+    if(!uuid(b.id)||!validPoster(b.poster))return res.status(400).json({error:'input'});
+    const updated=await sql`UPDATE public.umapi_demo_posts SET video_poster=${b.poster} WHERE id=${b.id} AND user_id=${id} AND managed_horse IN (SELECT jsonb_array_elements_text(${JSON.stringify(managerHorses)}::jsonb)) AND video_path<>'' AND video_poster='' RETURNING id`;
+    return res.status(200).json({saved:updated.length===1});
+   }
    if(b.action==='photos'){
     if(!Array.isArray(b.ids)||b.ids.length>8||b.ids.some(v=>typeof v!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v)))return res.status(400).json({error:'input'});
     const photos=await sql`SELECT p.id::text AS id,p.photo,CASE WHEN ${b.ids.length===1} THEN p.extra_photos ELSE ARRAY[]::text[] END AS extra_photos FROM public.umapi_demo_posts p JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE p.id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(b.ids)}::jsonb)) AND p.user_id<>'system:daily' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id}) AND p.photo<>''`;
@@ -291,6 +303,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    else if(b.action==='create'){
     const {body}=b;
     const wantsVideo=b.video===true,managedHorse=b.managedHorse??null,kind=b.postKind??'normal';
+    const poster=wantsVideo&&validPoster(b.videoPoster)?b.videoPoster:'';
     if(!['normal','story','reel','reel_feed'].includes(kind))return res.status(400).json({error:'input'});
     if(kind!=='normal'&&!managerHorses.includes(managedHorse))return res.status(403).json({error:'manager_required'});
     if((kind==='reel'||kind==='reel_feed')&&!wantsVideo)return res.status(400).json({error:'input'});
@@ -315,7 +328,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
       if(!slot)return res.status(409).json({error:'video_reservation'});
       const {head}=await import('@vercel/blob');const meta=await head(slot.pathname);
       if(!validVideo(meta,slot.pathname)||meta.contentType!==slot.media_type||meta.size>slot.reserved_bytes)return res.status(400).json({error:'video_invalid'});
-      inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,managed_horse,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${managedHorse},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
+      inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,video_poster,managed_horse,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${poster},${managedHorse},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
      }
     }else inserted=await sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,extra_photos,managed_horse,post_kind,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},${photo},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(extras)}::jsonb)),${managedHorse},${kind},CASE WHEN ${kind}='story' THEN now()+interval '24 hours' ELSE NULL END WHERE (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots WHERE post_id=${b.id}) ON CONFLICT DO NOTHING RETURNING id`;
     createdId=b.id;
