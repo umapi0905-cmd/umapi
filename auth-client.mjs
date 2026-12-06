@@ -146,6 +146,7 @@ edit.addEventListener('submit',event=>{event.preventDefault();run(async()=>{
   closeEdit();status('プロフィールを保存しました。');
 });});
 $('logout').addEventListener('click',()=>run(async()=>{
+  await fetch('/api/posts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clearVideoSession'}),cache:'no-store'}).catch(()=>{});
   const result=await auth.signOut();if(result.error)throw new Error('logout');
   await refresh();status('ログアウトしました。');
 }));
