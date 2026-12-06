@@ -398,6 +398,34 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     ) SELECT dimension,label,count(*)::int AS members,count(*) FILTER (WHERE gross>0)::int AS supporters,COALESCE(sum(gross),0)::text AS gross FROM expanded GROUP BY dimension,label ORDER BY dimension,label`;
     return res.status(200).json({test:true,period:b.period,minGroup:5,groups:safeAudience(groups)});
    }
+   if(b.action==='ownerSupportTrend'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(!['7','30','90'].includes(b.period)||!['all',...MANAGED_HORSES].includes(b.horse)||!['all',...SUPPORT_KINDS].includes(b.gift))return res.status(400).json({error:'input'});
+    const days=Number(b.period);
+    // Generate zero-sales dates too, so weekday averages use actual calendar days.
+    const rows=await sql`WITH clock AS (SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date AS today),
+     dates AS (SELECT (c.today-i)::date AS day FROM clock c CROSS JOIN generate_series(0,${days}::int-1) AS x(i)),
+     paid AS (
+      SELECT (o.paid_at AT TIME ZONE 'Asia/Tokyo')::date AS day,count(*)::int AS orders,COALESCE(sum(o.quantity),0)::text AS quantity,
+       COALESCE(sum(o.amount),0)::text AS gross,COALESCE(sum(round(o.amount::numeric*75/100)),0)::text AS horse_amount,
+       COALESCE(sum(round(o.amount::numeric*36/1000)),0)::text AS fee
+      FROM public.umapi_demo_support_orders o CROSS JOIN clock c
+      WHERE o.status='paid' AND o.paid_at >= ((c.today-(${days}::int-1))::timestamp AT TIME ZONE 'Asia/Tokyo')
+       AND o.paid_at < ((c.today+1)::timestamp AT TIME ZONE 'Asia/Tokyo')
+       AND (${b.horse}='all' OR o.horse=${b.horse}) AND (${b.gift}='all' OR o.gift_kind=${b.gift})
+      GROUP BY (o.paid_at AT TIME ZONE 'Asia/Tokyo')::date
+     )
+     SELECT d.day::text AS day,EXTRACT(ISODOW FROM d.day)::int AS weekday,COALESCE(p.orders,0) AS orders,COALESCE(p.quantity,'0') AS quantity,
+      COALESCE(p.gross,'0') AS gross,COALESCE(p.horse_amount,'0') AS horse_amount,COALESCE(p.fee,'0') AS fee
+     FROM dates d LEFT JOIN paid p ON p.day=d.day ORDER BY d.day`;
+    const daily=rows.map(r=>{const x={day:r.day,weekday:Number(r.weekday),orders:Number(r.orders),quantity:Number(r.quantity),gross:Number(r.gross),horseAmount:Number(r.horse_amount),estimatedFee:Number(r.fee)};x.platformNet=x.gross-x.horseAmount-x.estimatedFee;if(!Object.entries(x).filter(([k])=>k!=='day').every(([,v])=>Number.isSafeInteger(v)&&v>=0)||x.weekday<1||x.weekday>7)throw Error('trend_data');return x;});
+    const totals=()=>({days:0,orders:0,quantity:0,gross:0,horseAmount:0,estimatedFee:0,platformNet:0});
+    const weekdays=Array.from({length:7},(_,i)=>({weekday:i+1,...totals(),completeDays:0,completeGross:0}));
+    const total=totals();const today=daily.at(-1)?.day;
+    for(const row of daily){const w=weekdays[row.weekday-1];for(const t of [total,w]){t.days++;for(const k of ['orders','quantity','gross','horseAmount','estimatedFee','platformNet'])t[k]+=row[k];}if(row.day!==today){w.completeDays++;w.completeGross+=row.gross;}}
+    for(const w of weekdays)w.averageGross=w.completeDays?Math.round(w.completeGross/w.completeDays):null;
+    return res.status(200).json({test:true,estimate:true,period:b.period,horse:b.horse,gift:b.gift,today,daily,weekdays,total});
+   }
    if(b.action==='ownerDashboard'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     const [groups,metrics]=await sql.transaction([
