@@ -144,6 +144,9 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_test_feedback (user_id text PRIMARY KEY,ease integer NOT NULL CHECK(ease BETWEEN 1 AND 5),return_intent integer NOT NULL CHECK(return_intent BETWEEN 1 AND 5),recommend integer NOT NULL CHECK(recommend BETWEEN 1 AND 5),support_intent text NOT NULL CHECK(support_intent IN ('yes','maybe','no','unknown')),favorite text NOT NULL CHECK(favorite IN ('horse','feed','media','community','gift','dm','other','unknown')),comment text NOT NULL DEFAULT '' CHECK(char_length(comment)<=1000),created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_legal_acceptances (user_id text NOT NULL,version text NOT NULL,accepted_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(user_id,version))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_monitor_access (email text PRIMARY KEY,cohort text NOT NULL CHECK(cohort IN ('development','monitor')),active boolean NOT NULL DEFAULT true,invited_at timestamptz NOT NULL DEFAULT now())`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_monitor_links (id uuid PRIMARY KEY,token_hash text UNIQUE NOT NULL,max_members integer NOT NULL CHECK(max_members BETWEEN 1 AND 100),active boolean NOT NULL DEFAULT true,created_at timestamptz NOT NULL DEFAULT now(),expires_at timestamptz NOT NULL)`,
+  sql`ALTER TABLE public.umapi_demo_monitor_access ADD COLUMN IF NOT EXISTS link_id uuid REFERENCES public.umapi_demo_monitor_links(id)`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_monitor_access_link_idx ON public.umapi_demo_monitor_access(link_id)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_monitor_migrations (name text PRIMARY KEY)`,
   sql`WITH once AS (INSERT INTO public.umapi_demo_monitor_migrations(name) VALUES('initial-dev-members-v1') ON CONFLICT DO NOTHING RETURNING name) INSERT INTO public.umapi_demo_monitor_access(email,cohort) SELECT DISTINCT lower(trim(u.email)),'development' FROM once CROSS JOIN neon_auth."user" u JOIN public.umapi_demo_legal_acceptances a ON a.user_id=u.id::text WHERE u."emailVerified"=true AND u.email IS NOT NULL AND trim(u.email)<>'' ON CONFLICT DO NOTHING`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
@@ -173,6 +176,24 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
    const version='demo-2026-12-07-v1',action=req.method==='POST'?req.body?.action:null;
+   if(action==='monitorRedeem'){
+    const token=req.body.token,email=normalizeEmail(rows[0].email);
+    if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!email)return res.status(400).json({error:'invite_invalid'});
+    if(await monitorAccess(sql,email))return res.status(200).json({joined:true});
+    const hash=crypto.createHash('sha256').update(token).digest('hex');
+    // Lock the link first, then count claims in a fresh READ COMMITTED statement.
+    // The email primary key prevents duplicate claims, even through different links.
+    const [locked,inserted]=await sql.transaction([
+     sql`SELECT id FROM public.umapi_demo_monitor_links WHERE token_hash=${hash} FOR UPDATE`,
+     sql`INSERT INTO public.umapi_demo_monitor_access(email,cohort,active,link_id)
+      SELECT ${email},'monitor',true,l.id FROM public.umapi_demo_monitor_links l
+      WHERE l.token_hash=${hash} AND l.active AND l.expires_at>now()
+       AND (SELECT count(*) FROM public.umapi_demo_monitor_access a WHERE a.link_id=l.id)<l.max_members
+      ON CONFLICT(email) DO NOTHING RETURNING email`
+    ],{isolationLevel:'ReadCommitted'});
+    if(inserted.length||await monitorAccess(sql,email))return res.status(200).json({joined:true});
+    return res.status(403).json({error:'invite_unavailable'});
+   }
    const invited=await monitorAccess(sql,rows[0].email);
    if(!invited){
     if(action==='legalStatus')return res.status(200).json({version,accepted:false,invited:false,acceptedAt:null});
@@ -369,6 +390,22 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
+   if(['ownerMonitorLinks','ownerMonitorLinkCreate','ownerMonitorLinkDisable'].includes(b.action)){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(b.action==='ownerMonitorLinkCreate'){
+     if(!Number.isInteger(b.maxMembers)||b.maxMembers<1||b.maxMembers>100||!Number.isInteger(b.days)||b.days<1||b.days>30)return res.status(400).json({error:'input'});
+     const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex'),linkId=crypto.randomUUID();
+     const [link]=await sql`INSERT INTO public.umapi_demo_monitor_links(id,token_hash,max_members,expires_at) VALUES(${linkId},${hash},${b.maxMembers},now()+${b.days}::int*interval '1 day') RETURNING id::text AS id,expires_at`;
+     return res.status(200).json({created:true,id:link.id,token,expiresAt:link.expires_at});
+    }
+    if(b.action==='ownerMonitorLinkDisable'){
+     if(!uuid(b.id))return res.status(400).json({error:'input'});
+     const updated=await sql`UPDATE public.umapi_demo_monitor_links SET active=false WHERE id=${b.id} RETURNING id`;
+     return updated.length?res.status(200).json({disabled:true}):res.status(404).json({error:'invite'});
+    }
+    const links=await sql`SELECT l.id::text AS id,l.max_members,l.active,l.created_at,l.expires_at,(l.expires_at<=now()) AS expired,(SELECT count(*)::int FROM public.umapi_demo_monitor_access a WHERE a.link_id=l.id) AS joined FROM public.umapi_demo_monitor_links l ORDER BY l.created_at DESC LIMIT 100`;
+    return res.status(200).json({test:true,links});
+   }
    if(['ownerMonitorList','ownerMonitorSave'].includes(b.action)){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     if(b.action==='ownerMonitorSave'){
