@@ -390,13 +390,26 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
-   if(['ownerMonitorLinks','ownerMonitorLinkCreate','ownerMonitorLinkDisable'].includes(b.action)){
+   if(['ownerMonitorLinks','ownerMonitorLinkCreate','ownerMonitorLinkDisable','ownerMonitorLinkUpdate'].includes(b.action)){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     if(b.action==='ownerMonitorLinkCreate'){
      if(!Number.isInteger(b.maxMembers)||b.maxMembers<1||b.maxMembers>100||!Number.isInteger(b.days)||b.days<1||b.days>30)return res.status(400).json({error:'input'});
      const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex'),linkId=crypto.randomUUID();
      const [link]=await sql`INSERT INTO public.umapi_demo_monitor_links(id,token_hash,max_members,expires_at) VALUES(${linkId},${hash},${b.maxMembers},now()+${b.days}::int*interval '1 day') RETURNING id::text AS id,expires_at`;
      return res.status(200).json({created:true,id:link.id,token,expiresAt:link.expires_at});
+    }
+    if(b.action==='ownerMonitorLinkUpdate'){
+     if(!uuid(b.id)||!Number.isInteger(b.maxMembers)||b.maxMembers<1||b.maxMembers>100||!Number.isInteger(b.extendDays)||b.extendDays<0||b.extendDays>30)return res.status(400).json({error:'input'});
+     // Serialize changes with redemption and link disabling. Count after obtaining the lock.
+     const [locked,updated]=await sql.transaction([
+      sql`SELECT id FROM public.umapi_demo_monitor_links WHERE id=${b.id} FOR UPDATE`,
+      sql`UPDATE public.umapi_demo_monitor_links l SET max_members=${b.maxMembers},expires_at=CASE WHEN ${b.extendDays}::int=0 THEN l.expires_at ELSE GREATEST(l.expires_at,now())+${b.extendDays}::int*interval '1 day' END
+       WHERE l.id=${b.id} AND l.active AND (SELECT count(*) FROM public.umapi_demo_monitor_access a WHERE a.link_id=l.id)<=${b.maxMembers}
+       RETURNING l.id::text AS id,l.max_members,l.expires_at,(SELECT count(*)::int FROM public.umapi_demo_monitor_access a WHERE a.link_id=l.id) AS joined`
+     ],{isolationLevel:'ReadCommitted'});
+     if(!locked.length)return res.status(404).json({error:'invite'});
+     if(!updated.length)return res.status(409).json({error:'invite_update_conflict'});
+     return res.status(200).json({saved:true,...updated[0]});
     }
     if(b.action==='ownerMonitorLinkDisable'){
      if(!uuid(b.id))return res.status(400).json({error:'input'});
