@@ -48,12 +48,15 @@ $('member').after(surveySection);
 const legalSection=document.createElement('section');legalSection.hidden=true;
 legalSection.innerHTML='<h2>テスト利用前の確認</h2><p class="hint">うまぴのモニターテストに参加する前に、利用規約とプライバシーポリシーをご確認ください。</p><p><a href="/legal#terms" target="_blank" rel="noopener">テスト利用規約を読む ↗</a></p><p><a href="/legal#privacy" target="_blank" rel="noopener">プライバシーポリシーを読む ↗</a></p><p class="hint">本物のカード情報は入力しないでください。実際の請求・送金はありません。18歳未満の方は保護者の同意のもと無料機能のみご利用ください。</p><form id="legal-form"><label style="display:flex;align-items:flex-start;gap:10px;line-height:1.6"><input id="legal-agree" type="checkbox" required style="width:20px;min-height:20px;flex:none;accent-color:#285c43">利用規約とプライバシーポリシーを確認し、同意します。</label><button type="submit">同意して進む</button></form><button id="legal-retry" type="button" class="secondary" hidden>再読み込み</button><button id="legal-logout" type="button" class="link">同意せずログアウト</button>';
 $('member').after(legalSection);
+const inviteSection=document.createElement('section');inviteSection.hidden=true;inviteSection.innerHTML='<h2>モニター招待の確認</h2><p class="hint">現在は招待された方のみ利用できるテスト期間です。登録したメールアドレスを運営者にお伝えください。</p><button id="invite-retry" type="button" class="secondary">招待状況を再確認</button><button id="invite-logout" type="button" class="link">ログアウト</button>';
+$('member').after(inviteSection);$('invite-retry').onclick=()=>location.reload();$('invite-logout').onclick=()=>run(async()=>{const r=await auth.signOut();if(r.error)throw Error('logout');await refresh();status('ログアウトしました。');});
 let legalVersion='';
 async function checkLegal(){
- legalSection.hidden=true;$('legal-agree').checked=false;legalVersion='';
+ legalSection.hidden=true;inviteSection.hidden=true;$('legal-agree').checked=false;legalVersion='';
  if(!user?.emailVerified)return true;
  $('member').hidden=true;surveySection.hidden=true;
  try{const data=await surveyRequest('legalStatus');if(typeof data.accepted!=='boolean'||typeof data.version!=='string'||!data.version)throw Error('legal_status');legalVersion=data.version;
+  if(data.invited===false){inviteSection.hidden=false;status('');return false;}
   if(data.accepted)return true;
   legalSection.hidden=false;$('legal-form').hidden=false;$('legal-retry').hidden=true;status('');return false;
  }catch{legalSection.hidden=false;$('legal-form').hidden=true;$('legal-retry').hidden=false;status('規約への同意状況を確認できません。再読み込みしてください。');return false;}
@@ -149,7 +152,7 @@ function setMode(){
 async function refresh(){
   const result=await auth.getSession();
   if(result.error) throw new Error('session');
-  user=result.data?.user??null;surveySection.hidden=true;legalSection.hidden=true;
+  user=result.data?.user??null;surveySection.hidden=true;legalSection.hidden=true;inviteSection.hidden=true;
   resetSection.hidden=true; otpSection.hidden=true; $('guest').hidden=!!user; $('member').hidden=!user;
   $('member-name').textContent=user?.name??'';
   $('member-avatar').textContent=Array.from(user?.name||'馬')[0];

@@ -1,4 +1,5 @@
 const { neon } = require('@neondatabase/serverless');
+const {monitorAccess}=require('../lib/monitor-access.cjs');
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method)) return res.status(405).json({error:'method'});
@@ -14,10 +15,11 @@ module.exports = async function(req,res){
   let payload;
   try{({payload}=await jwtVerify(match[1],jwks,{issuer:base.origin,requiredClaims:['sub','exp'],algorithms:['EdDSA','RS256','ES256']}));}catch(e){console.warn('profile JWT verification failed',e.code||'unknown');return res.status(401).json({error:'auth',stage:'session'});}
   if(typeof payload.sub!=='string'||!payload.sub)return res.status(401).json({error:'auth'});
-  const rows=await sql`SELECT id::text AS id FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
+  const rows=await sql`SELECT id::text AS id,email FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
   const id=rows[0].id;
   if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
+   if(!await monitorAccess(sql,rows[0].email))return res.status(403).json({error:'invite_required'});
    const [legal]=await sql`SELECT 1 FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${'demo-2026-12-07-v1'}`;
    if(!legal)return res.status(403).json({error:'legal_required'});
   }

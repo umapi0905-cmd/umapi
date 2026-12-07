@@ -1,4 +1,5 @@
 const { neon } = require('@neondatabase/serverless');
+const {normalizeEmail,monitorAccess}=require('../lib/monitor-access.cjs');
 let schemaReady=null;
 const VIDEO_MAX=100000000,VIDEO_BUDGET=600000000;
 const VIDEO_TYPES=['video/mp4','video/quicktime'];
@@ -142,6 +143,9 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_listing_drafts (id uuid PRIMARY KEY,horse_name text NOT NULL CHECK(char_length(horse_name) BETWEEN 1 AND 60),organization text NOT NULL CHECK(char_length(organization) BETWEEN 1 AND 100),manager_id text,notes text NOT NULL DEFAULT '' CHECK(char_length(notes)<=500),created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_test_feedback (user_id text PRIMARY KEY,ease integer NOT NULL CHECK(ease BETWEEN 1 AND 5),return_intent integer NOT NULL CHECK(return_intent BETWEEN 1 AND 5),recommend integer NOT NULL CHECK(recommend BETWEEN 1 AND 5),support_intent text NOT NULL CHECK(support_intent IN ('yes','maybe','no','unknown')),favorite text NOT NULL CHECK(favorite IN ('horse','feed','media','community','gift','dm','other','unknown')),comment text NOT NULL DEFAULT '' CHECK(char_length(comment)<=1000),created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_legal_acceptances (user_id text NOT NULL,version text NOT NULL,accepted_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(user_id,version))`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_monitor_access (email text PRIMARY KEY,cohort text NOT NULL CHECK(cohort IN ('development','monitor')),active boolean NOT NULL DEFAULT true,invited_at timestamptz NOT NULL DEFAULT now())`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_monitor_migrations (name text PRIMARY KEY)`,
+  sql`WITH once AS (INSERT INTO public.umapi_demo_monitor_migrations(name) VALUES('initial-dev-members-v1') ON CONFLICT DO NOTHING RETURNING name) INSERT INTO public.umapi_demo_monitor_access(email,cohort) SELECT DISTINCT lower(trim(u.email)),'development' FROM once CROSS JOIN neon_auth."user" u JOIN public.umapi_demo_legal_acceptances a ON a.user_id=u.id::text WHERE u."emailVerified"=true AND u.email IS NOT NULL AND trim(u.email)<>'' ON CONFLICT DO NOTHING`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
@@ -169,12 +173,17 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
    const version='demo-2026-12-07-v1',action=req.method==='POST'?req.body?.action:null;
+   const invited=await monitorAccess(sql,rows[0].email);
+   if(!invited){
+    if(action==='legalStatus')return res.status(200).json({version,accepted:false,invited:false,acceptedAt:null});
+    if(!['supportVerify','supportCancel','supportHistory'].includes(action))return res.status(403).json({error:'invite_required'});
+   }
    if(action==='legalAccept'){
     if(req.body.version!==version||req.body.agree!==true)return res.status(400).json({error:'legal_version'});
     await sql`INSERT INTO public.umapi_demo_legal_acceptances(user_id,version) VALUES(${id},${version}) ON CONFLICT DO NOTHING`;
    }
    const [legal]=await sql`SELECT accepted_at FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${version}`;
-   if(action==='legalStatus'||action==='legalAccept')return res.status(200).json({version,accepted:!!legal,acceptedAt:legal?.accepted_at??null});
+   if(action==='legalStatus'||action==='legalAccept')return res.status(200).json({version,accepted:!!legal,invited:true,acceptedAt:legal?.accepted_at??null});
    // Preserve reconciliation/cancellation and past order access even if consent has not yet been given.
    if(!legal&&!['supportVerify','supportCancel','supportHistory'].includes(action))return res.status(403).json({error:'legal_required',version});
   }
@@ -360,18 +369,30 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(horse!==null&&!['solaris','dorado','meisa'].includes(horse))return res.status(400).json({error:'horse'});
   if(req.method==='POST'){
    const b=req.body||{};
+   if(['ownerMonitorList','ownerMonitorSave'].includes(b.action)){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(b.action==='ownerMonitorSave'){
+     const email=normalizeEmail(b.email);
+     if(email.length>254||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof b.active!=='boolean')return res.status(400).json({error:'input'});
+     const saved=await sql`INSERT INTO public.umapi_demo_monitor_access(email,cohort,active) SELECT ${email},'monitor',${b.active} WHERE ${b.active} OR EXISTS(SELECT 1 FROM public.umapi_demo_monitor_access WHERE email=${email} AND cohort='monitor') ON CONFLICT(email) DO UPDATE SET active=EXCLUDED.active WHERE umapi_demo_monitor_access.cohort='monitor' RETURNING email,active`;
+     if(!saved.length)return res.status(409).json({error:'development_or_missing'});
+     return res.status(200).json({saved:true,email:saved[0].email,active:saved[0].active});
+    }
+    const entries=await sql`SELECT a.email,a.active,a.invited_at,EXISTS(SELECT 1 FROM neon_auth."user" u WHERE lower(trim(u.email))=a.email AND u."emailVerified"=true) AS registered FROM public.umapi_demo_monitor_access a WHERE a.cohort='monitor' ORDER BY a.invited_at DESC,a.email LIMIT 1000`;
+    return res.status(200).json({test:true,entries});
+   }
    if(['feedbackStatus','feedbackSave','ownerFeedback'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='ownerFeedback'){
      if(!platformOwner)return res.status(403).json({error:'owner_required'});
-     if(!Number.isSafeInteger(b.page)||b.page<1||b.page>10000)return res.status(400).json({error:'input'});
+     const cohort=b.cohort??'all';if(!['all','monitor'].includes(cohort)||!Number.isSafeInteger(b.page)||b.page<1||b.page>10000)return res.status(400).json({error:'input'});
      const [summary,ratings,choices,comments]=await sql.transaction([
-      sql`SELECT count(*)::int AS responses,round(avg(ease),2)::float8 AS ease,round(avg(return_intent),2)::float8 AS return_intent,round(avg(recommend),2)::float8 AS recommend FROM public.umapi_demo_test_feedback`,
-      sql`SELECT v.kind,v.rating,count(*)::int AS count FROM public.umapi_demo_test_feedback f CROSS JOIN LATERAL (VALUES ('ease',f.ease),('return_intent',f.return_intent),('recommend',f.recommend)) v(kind,rating) GROUP BY v.kind,v.rating`,
-      sql`SELECT v.kind,v.choice,count(*)::int AS count FROM public.umapi_demo_test_feedback f CROSS JOIN LATERAL (VALUES ('support_intent',f.support_intent),('favorite',f.favorite)) v(kind,choice) GROUP BY v.kind,v.choice`,
-      sql`SELECT comment FROM public.umapi_demo_test_feedback WHERE comment<>'' ORDER BY created_at DESC,user_id LIMIT 31 OFFSET ${(b.page-1)*30}`
+      sql`SELECT count(*)::int AS responses,round(avg(ease),2)::float8 AS ease,round(avg(return_intent),2)::float8 AS return_intent,round(avg(recommend),2)::float8 AS recommend FROM public.umapi_demo_test_feedback f WHERE (${cohort}='all' OR EXISTS(SELECT 1 FROM neon_auth."user" u JOIN public.umapi_demo_monitor_access a ON a.email=lower(trim(u.email)) WHERE u.id::text=f.user_id AND a.cohort='monitor' AND f.created_at>=a.invited_at))`,
+      sql`SELECT v.kind,v.rating,count(*)::int AS count FROM public.umapi_demo_test_feedback f CROSS JOIN LATERAL (VALUES ('ease',f.ease),('return_intent',f.return_intent),('recommend',f.recommend)) v(kind,rating) WHERE (${cohort}='all' OR EXISTS(SELECT 1 FROM neon_auth."user" u JOIN public.umapi_demo_monitor_access a ON a.email=lower(trim(u.email)) WHERE u.id::text=f.user_id AND a.cohort='monitor' AND f.created_at>=a.invited_at)) GROUP BY v.kind,v.rating`,
+      sql`SELECT v.kind,v.choice,count(*)::int AS count FROM public.umapi_demo_test_feedback f CROSS JOIN LATERAL (VALUES ('support_intent',f.support_intent),('favorite',f.favorite)) v(kind,choice) WHERE (${cohort}='all' OR EXISTS(SELECT 1 FROM neon_auth."user" u JOIN public.umapi_demo_monitor_access a ON a.email=lower(trim(u.email)) WHERE u.id::text=f.user_id AND a.cohort='monitor' AND f.created_at>=a.invited_at)) GROUP BY v.kind,v.choice`,
+      sql`SELECT f.comment FROM public.umapi_demo_test_feedback f WHERE f.comment<>'' AND (${cohort}='all' OR EXISTS(SELECT 1 FROM neon_auth."user" u JOIN public.umapi_demo_monitor_access a ON a.email=lower(trim(u.email)) WHERE u.id::text=f.user_id AND a.cohort='monitor' AND f.created_at>=a.invited_at)) ORDER BY f.created_at DESC,f.user_id LIMIT 31 OFFSET ${(b.page-1)*30}`
      ],{isolationLevel:'RepeatableRead',readOnly:true});
-     return res.status(200).json({test:true,summary:summary[0],ratings,choices,comments:comments.slice(0,30).map(r=>r.comment),page:b.page,hasMore:comments.length>30});
+     return res.status(200).json({test:true,cohort,summary:summary[0],ratings,choices,comments:comments.slice(0,30).map(r=>r.comment),page:b.page,hasMore:comments.length>30});
     }
     if(b.action==='feedbackStatus'){
      const [r]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_test_feedback WHERE user_id=${id}) AS complete`;
