@@ -80,6 +80,41 @@ original=original.replace('<video class="scene" autoplay muted loop playsinline'
 replaceOnce("  app.scrollTop = S.scroll[key] || 0;", "  window.umapiObserveVideos?.(app);\n  window.umapiLoadVisibleHorseFeed?.(app);\n  app.scrollTop = S.scroll[key] || 0;");
 replaceOnce("    root.innerHTML=body; return;", "    root.innerHTML=body; root.querySelectorAll('video.scene').forEach(v=>{v.play().catch(()=>{v.controls=true;});}); return;");
 
+function monitorViews(original){
+ function replaceOnce(from,to){if(original.split(from).length!==2)throw Error("monitor anchor "+from.slice(0,70));original=original.replace(from,()=>to);}
+ function editView(name,next,edit){
+  const start=original.indexOf('function '+name+'('),end=original.indexOf('function '+next+'(',start+1);if(start<0||end<=start)throw Error('Monitor view not found: '+name);let view=original.slice(start,end);
+  const replace=(from,to)=>{if(view.split(from).length!==2)throw Error(name+' anchor '+from.slice(0,70));view=view.replace(from,()=>to);};
+  const cut=(from,to,replacement='')=>{const i=view.indexOf(from),j=view.indexOf(to,i+from.length);if(i<0||j<=i)throw Error(name+' cut '+from.slice(0,70));view=view.slice(0,i)+replacement+view.slice(j);};
+  edit(replace,cut);original=original.slice(0,start)+view+original.slice(end);
+ }
+ replaceOnce('</style>','\n/* Monitor: hide presentation controls and simulated status bar. */\n.panel,.statusbar{display:none!important}body{grid-template-columns:1fr!important}\n</style>');
+ editView('viewHome','viewReels',(r,c)=>{
+  r('data-act="story" data-arg="${h.id}"','data-act="${live?\'story\':\'horse\'}" data-arg="${h.id}"');
+  c('  ${window.umapiFanFeed?.()','  <div class="empty">','  ${window.umapiFanFeed?.() || \'\'}\n  <div class="sec"><h3>馬の紹介写真・動画</h3><p class="mute" style="font-size:12px">過去の紹介素材です。馬のページでもご覧いただけます。</p></div>\n  ${S.horses.map(h=>S.posts.find(p=>p.h===h.id&&!p.locked&&!p.live)).filter(Boolean).map(post).join(\'\')}\n');
+  r('今日の投稿はここまで。<br>推し馬を増やすと、タイムラインが賑やかになります。','気になる馬を見つけたら、プロフィールを見てみよう。');
+ });
+ editView('viewDiscover','viewCommunity',(r,c)=>{
+  r("const fs=['すべて','現役競走馬','馬術馬','引退馬','産駒','乗馬'];","const fs=['すべて',...new Set(S.horses.map(h=>h.type).filter(Boolean))];");
+  r("const popularTags=[...PERSONALITY_TAGS,...COAT_TAGS,...S.horses.flatMap(h=>(HORSE_TAG_DEFAULTS[h.id]?.features||[]))];","const popularTags=[...new Set(S.horses.flatMap(h=>{const t=HORSE_TAG_DEFAULTS[h.id]||{};return [...(t.personality||[]),...(t.features||[]),t.coat].filter(Boolean);} ))];");
+  r('<small class="num">サポーター ${h.supporters.toLocaleString()}人</small>','');
+  c('  <div class="sec"><h3>経営者ルーム','`;\n}', '');
+ });
+ editView('viewHorse','viewFounder',(r,c)=>{
+  c('  <div class="stats">','  <p class="lead" style="padding-top:4px">');
+  c('  <div class="race-data-note">','  <div class="divider"></div>','  <div class="cta"><button class="btn brown" data-act="gift" data-arg="${h.id}">${I.carrot}ギフトを贈る</button><button class="btn ${isOshi(h.id)?\'soft\':\'primary\'}" data-act="oshi" data-arg="${h.id}" aria-pressed="${isOshi(h.id)}">${isOshi(h.id)?I.heartF+\'推し馬に登録済み\':I.heart+\'推し馬に登録\'}</button></div>\n');
+  c('  <div class="sec"><h3>今月の支援','  <div class="sec"><h3>ストーリー');
+  r('<h3>ストーリー</h3>','<h3>馬の歩み</h3>');
+  c('  ${h.ped?','  <div class="sec" style="padding-bottom:0">');
+  r('<h3>馬の日常（サンプル）</h3>','<h3>馬の紹介写真・動画</h3><p class="mute" style="font-size:12px">過去の紹介素材です。</p>');
+  r('const posts = S.posts.filter(p=>p.h===h.id);','const posts = S.posts.filter(p=>p.h===h.id&&!p.locked&&!p.live);');
+ });
+ editView('post','viewHorse',(r,c)=>r('${esc(h.club)}・${p.when}','${esc(h.club)}・紹介素材'));
+ replaceOnce('<div class="sec"><p class="mute" style="font-size:12px">デモ版：ホームのみんなの投稿は保存されます。馬の日常のいいね・コメントも保存されます。にんじん支援はテスト決済のみ。その他の支援・交流は試用データです。</p></div>','<div class="sec"><p class="mute" style="font-size:12px">モニターテスト版・実際の請求や送金は行いません。</p></div>');
+ return original;
+}
+original=monitorViews(original);
+
 const end='</body>';
 if(original.split(end).length!==2)throw new Error('Body anchor not unique');
 const accountVersion=/^[a-f0-9]{40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?'?v='+process.env.VERCEL_GIT_COMMIT_SHA.slice(0,12):'';
