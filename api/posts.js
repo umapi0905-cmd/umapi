@@ -38,7 +38,7 @@ async function stripeTest(path,form,key,resource='checkout/sessions'){
  const headers={Authorization:'Bearer '+process.env.STRIPE_TEST_SECRET_KEY,'Stripe-Version':'2026-11-18.endive'};
  if(form){headers['Content-Type']='application/x-www-form-urlencoded';headers['Idempotency-Key']=key;}
  const response=await fetch('https://api.stripe.com/v1/'+resource+path,{method:form?'POST':'GET',headers,...(form?{body:new URLSearchParams(form)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});
- if(!response.ok){const detail=await response.json().catch(()=>null);const safe=v=>typeof v==='string'&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(v)?v:'unknown';console.warn('stripe test request failed',response.status,safe(detail?.error?.type),safe(detail?.error?.code),safe(detail?.error?.param));throw Error('stripe_request');}
+ if(!response.ok){const detail=await response.json().catch(()=>null);const safe=v=>typeof v==='string'&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(v)?v:'unknown';console.warn('stripe test request failed',resource,form?(path.endsWith('/confirm')?'confirm':path.endsWith('/cancel')||path.endsWith('/expire')?'cancel':'create'):'retrieve',response.status,safe(detail?.error?.type),safe(detail?.error?.code),safe(detail?.error?.param));throw Error('stripe_request');}
  const data=await response.json();if(data.livemode!==false||!(resource==='payment_intents'?/^pi_[A-Za-z0-9]+$/:/^cs_test_[A-Za-z0-9]+$/).test(data.id||''))throw Error('stripe_mode');return data;
 }
 function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(session.metadata?.gift_kind??'carrot')===row.gift_kind&&giftAmount(row.gift_kind,Number(row.quantity))===Number(row.amount)&&(!row.stripe_session||session.id===row.stripe_session);}
@@ -710,7 +710,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      if(!row.stripe_session&&Date.now()-Date.parse(row.created_at)>23*3600000)return res.status(409).json({error:'order_expired'});
      // Old Checkout orders can be reconciled/canceled, never create another payment for them.
      if(row.stripe_session?.startsWith('cs_test_'))return res.status(200).json({test:true,orderId:row.id,verify:true});
-     const form={amount:String(row.amount),currency:'jpy','payment_method_types[0]':'card',capture_method:'automatic',confirmation_method:'manual',description:'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'への'+SUPPORT_GIFTS[row.gift_kind].name,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'metadata[gift_kind]':row.gift_kind};
+     const form={amount:String(row.amount),currency:'jpy','allowed_payment_method_types[0]':'card',capture_method:'automatic',confirmation_method:'manual',description:'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'への'+SUPPORT_GIFTS[row.gift_kind].name,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'metadata[gift_kind]':row.gift_kind};
      let intent=row.stripe_session?await stripeIntent('/'+encodeURIComponent(row.stripe_session)):await stripeIntent('',form,'umapi-demo-intent-'+row.id);
      if(!validSupportIntent(intent,row))throw Error('stripe_mismatch');
      // Persist the ID before confirmation: retry/verify uses the same Stripe object.
@@ -869,5 +869,5 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   const [posts,daily]=await Promise.all([postsQuery,dailyQuery]);
   if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
   return res.status(200).json({posts,daily,createdId,editedId,videoEnabled:videoEnabled(),managerHorses,platformOwner});
- }catch(e){console.error('posts failure',stage,e.code||'unknown');if(res.headersSent){res.destroy?.();return;}return res.status(503).json({error:'unavailable',stage,code:typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:undefined});}
+ }catch(e){console.error('posts failure',stage,e.code||(['stripe_mode','stripe_mismatch','stripe_request','support_save','test_disabled'].includes(e.message)?e.message:'unknown'));if(res.headersSent){res.destroy?.();return;}return res.status(503).json({error:'unavailable',stage,code:typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:undefined});}
 };
