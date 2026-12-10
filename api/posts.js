@@ -518,6 +518,38 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     const members=rows.slice(0,30).map(u=>({id:u.id,name:u.name,complete:u.complete===true,owner:isPlatformOwner(u.email),horses:assignedHorses(u.email)}));
     return res.status(200).json({test:true,summary:{total:Number(summary[0].total),complete:Number(summary[0].complete)},page:b.page,hasMore:rows.length>30,members});
    }
+
+   if(b.action==='ownerMonitorSummary'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    const [summary]=await sql`WITH clock AS (SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date AS today),
+     monitors AS (
+      SELECT a.email,a.active,a.invited_at,u.id::text AS user_id,(p.user_id IS NOT NULL) AS complete
+      FROM public.umapi_demo_monitor_access a
+      LEFT JOIN neon_auth."user" u ON lower(trim(u.email))=a.email AND u."emailVerified"=true
+      LEFT JOIN public.umapi_demo_audience_profiles p ON p.user_id=u.id::text
+      WHERE a.cohort='monitor'
+     ), days AS (
+      SELECT m.user_id,count(*)::int AS used_days,
+       bool_or(d.day=c.today) AS today_active,bool_or(d.day BETWEEN c.today-6 AND c.today) AS week_active
+      FROM monitors m JOIN public.umapi_demo_active_days d ON d.user_id=m.user_id
+      CROSS JOIN clock c WHERE d.day BETWEEN (m.invited_at AT TIME ZONE 'Asia/Tokyo')::date AND c.today
+      GROUP BY m.user_id
+     ), paid AS (
+      SELECT m.user_id,count(*)::int AS orders,COALESCE(sum(o.amount),0)::bigint AS gross
+      FROM monitors m JOIN public.umapi_demo_support_orders o ON o.user_id=m.user_id
+      WHERE o.status='paid' AND o.paid_at>=m.invited_at GROUP BY m.user_id
+     )
+     SELECT count(*)::int AS invited,count(*) FILTER(WHERE NOT m.active)::int AS stopped,
+      count(m.user_id)::int AS registered,count(*) FILTER(WHERE m.complete)::int AS complete,
+      count(d.user_id)::int AS used,count(*) FILTER(WHERE d.used_days>=2)::int AS repeated,
+      count(*) FILTER(WHERE d.today_active)::int AS today_active,count(*) FILTER(WHERE d.week_active)::int AS week_active,
+      count(p.user_id)::int AS supporters,COALESCE(sum(p.orders),0)::int AS orders,
+      COALESCE(sum(p.gross),0)::bigint AS gross
+     FROM monitors m LEFT JOIN days d ON d.user_id=m.user_id LEFT JOIN paid p ON p.user_id=m.user_id`;
+    const result={};for(const key of ['invited','stopped','registered','complete','used','repeated','today_active','week_active','supporters','orders','gross'])result[key]=Number(summary[key]);
+    return res.status(200).json({test:true,summary:result});
+   }
    if(b.action==='ownerBehavior'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     const [activity,payments,media,trend]=await sql.transaction([
