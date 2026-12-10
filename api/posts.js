@@ -638,7 +638,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     return res.status(200).json({test:true,estimate:true,horseRate:75,serviceFeeRate:25,feeRate:3.6,month:rollup('month'),all:rollup('all'),metrics:metrics[0]});
    }
-   if(['supportStatus','supportCreate','supportVerify','supportHistory','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
+   if(['supportStatus','supportCreate','supportVerify','supportHistory','supportMemories','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='supportStatus'){
      if(!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'input'});
@@ -653,6 +653,13 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      return res.status(200).json({test:true,policy});
     }
     if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
+    if(b.action==='supportMemories'){
+     const [horses,recent]=await Promise.all([
+      sql`SELECT horse,count(*)::int AS support_count,min(paid_at) AS first_paid,max(paid_at) AS last_paid FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' GROUP BY horse`,
+      sql`SELECT id::text AS id,horse,gift_kind,quantity,paid_at FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' ORDER BY paid_at DESC NULLS LAST,id DESC LIMIT 20`
+     ]);
+     return res.status(200).json({test:true,horses,recent});
+    }
     if(b.action==='supportManager'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
      const [summary]=await sql`SELECT count(*)::int AS orders,COALESCE(sum(amount),0)::text AS amount,COALESCE(sum(quantity) FILTER (WHERE gift_kind='carrot'),0)::text AS carrots,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NULL)::int AS awaiting,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_amount,count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders, count(*) FILTER (WHERE gift_kind='carrot')::int AS carrot_orders,count(*) FILTER (WHERE gift_kind='basket')::int AS basket_orders,count(*) FILTER (WHERE gift_kind='bouquet')::int AS bouquet_orders,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NOT NULL)::int AS sent FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
