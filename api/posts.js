@@ -33,20 +33,29 @@ const supportGift=kind=>typeof kind==='string'&&Object.hasOwn(SUPPORT_GIFTS,kind
 const giftAmount=(kind,qty)=>{const g=supportGift(kind);return g&&Number.isInteger(qty)&&qty>=1&&qty<=g.max?g.price*qty:null;};
 const SUPPORT_HORSES={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
 const supportEnabled=()=>process.env.VERCEL_GIT_COMMIT_REF==='demo'&&/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'');
-async function stripeTest(path,form,key){
+async function stripeTest(path,form,key,resource='checkout/sessions'){
  if(!supportEnabled())throw Error('test_disabled');
  const headers={Authorization:'Bearer '+process.env.STRIPE_TEST_SECRET_KEY,'Stripe-Version':'2026-11-18.endive'};
  if(form){headers['Content-Type']='application/x-www-form-urlencoded';headers['Idempotency-Key']=key;}
- const response=await fetch('https://api.stripe.com/v1/checkout/sessions'+path,{method:form?'POST':'GET',headers,...(form?{body:new URLSearchParams(form)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ const response=await fetch('https://api.stripe.com/v1/'+resource+path,{method:form?'POST':'GET',headers,...(form?{body:new URLSearchParams(form)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});
  if(!response.ok){const detail=await response.json().catch(()=>null);const safe=v=>typeof v==='string'&&/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(v)?v:'unknown';console.warn('stripe test request failed',response.status,safe(detail?.error?.type),safe(detail?.error?.code),safe(detail?.error?.param));throw Error('stripe_request');}
- const data=await response.json();if(data.livemode!==false||!/^cs_test_[A-Za-z0-9]+$/.test(data.id||''))throw Error('stripe_mode');return data;
+ const data=await response.json();if(data.livemode!==false||!(resource==='payment_intents'?/^pi_[A-Za-z0-9]+$/:/^cs_test_[A-Za-z0-9]+$/).test(data.id||''))throw Error('stripe_mode');return data;
 }
 function validSupportSession(session,row){return session.livemode===false&&session.mode==='payment'&&session.currency==='jpy'&&session.amount_total===Number(row.amount)&&session.client_reference_id===row.id&&session.metadata?.order_id===row.id&&session.metadata?.horse===row.horse&&session.metadata?.quantity===String(row.quantity)&&(session.metadata?.gift_kind??'carrot')===row.gift_kind&&giftAmount(row.gift_kind,Number(row.quantity))===Number(row.amount)&&(!row.stripe_session||session.id===row.stripe_session);}
 function supportCheckoutUrl(session){try{const u=new URL(session.url);return u.protocol==='https:'&&u.hostname==='checkout.stripe.com'&&!u.username&&!u.password&&!u.port?u.href:'';}catch{return '';}}
+const stripeIntent=(path,form,key)=>stripeTest(path,form,key,'payment_intents');
+function validSupportIntent(intent,row){
+ return intent.livemode===false&&intent.object==='payment_intent'&&intent.currency==='jpy'&&intent.amount===Number(row.amount)&&intent.metadata?.order_id===row.id&&intent.metadata?.horse===row.horse&&intent.metadata?.quantity===String(row.quantity)&&intent.metadata?.gift_kind===row.gift_kind&&giftAmount(row.gift_kind,Number(row.quantity))===Number(row.amount)&&(!row.stripe_session||row.stripe_session===intent.id)&&(intent.status!=='succeeded'||intent.amount_received===Number(row.amount));
+}
+function supportIntentStatus(intent){return intent.status==='succeeded'?'paid':intent.status==='canceled'?'expired':'pending';}
+async function saveSupportState(sql,row,id,status){
+ const [saved]=await sql`UPDATE public.umapi_demo_support_orders SET status=CASE WHEN status='paid' OR ${status}='paid' THEN 'paid' WHEN status='expired' OR ${status}='expired' THEN 'expired' ELSE 'pending' END,paid_at=CASE WHEN ${status}='paid' THEN COALESCE(paid_at,now()) ELSE paid_at END WHERE id=${row.id} AND user_id=${id} RETURNING status`;
+ if(!saved)throw Error('support_save');return saved.status;
+}
 const SUPPORT_KINDS=['carrot','basket','bouquet'];
 const SURVEY_OPTIONS={"gender":["男性","女性","その他"],"region":["北海道","青森県","岩手県","宮城県","秋田県","山形県","福島県","茨城県","栃木県","群馬県","埼玉県","千葉県","東京都","神奈川県","新潟県","富山県","石川県","福井県","山梨県","長野県","岐阜県","静岡県","愛知県","三重県","滋賀県","京都府","大阪府","兵庫県","奈良県","和歌山県","鳥取県","島根県","岡山県","広島県","山口県","徳島県","香川県","愛媛県","高知県","福岡県","佐賀県","長崎県","熊本県","大分県","宮崎県","鹿児島県","沖縄県","海外"],"interests":["競馬が好き","乗馬・馬術が好き","引退競走馬に関心がある","馬の写真・動画を見るのが好き","馬に関わる仕事・活動をしている","特定の推し馬がいる","これから馬について知りたい"],"source":["Instagram","X（旧Twitter）","TikTok","YouTube","友人・知人の紹介","馬術部・牧場からの紹介","インターネット検索","その他"]};
 const jstToday=(now=Date.now())=>new Date(now+9*3600000).toISOString().slice(0,10);
-// Demo policy: only self-declared adults may initiate or resume test Checkout.
+// Demo only: self-declared age remains for statistics; all registered ages can simulate payments.
 function supportAgeEligibility(dob,now=Date.now()){
  if(typeof dob!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(dob)||dob<'1900-01-01'||dob>jstToday(now))return 'survey_required';
  const d=new Date(dob+'T00:00:00Z');if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==dob)return 'survey_required';
@@ -175,7 +184,7 @@ module.exports = async function(req,res){
 sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES ('00000000-0000-4000-8000-000000000001','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000002','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000003','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000004','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000005','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000006','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000007','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000008','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000009','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000010','system:daily','meisa','','') ON CONFLICT DO NOTHING`,
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
-   const version='demo-2026-12-07-v1',action=req.method==='POST'?req.body?.action:null;
+   const version='demo-2026-12-10-v2',action=req.method==='POST'?req.body?.action:null;
    if(action==='monitorRedeem'){
     const token=req.body.token,email=normalizeEmail(rows[0].email);
     if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!email)return res.status(400).json({error:'invite_invalid'});
@@ -634,7 +643,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(b.action==='supportStatus'){
      if(!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'input'});
      const [policy,ageStatus]=await Promise.all([supportAvailability(sql,b.horse),supportAgeStatus(sql,id)]);
-     return res.status(200).json({enabled:supportEnabled(),canPurchase:ageStatus==='adult',ageStatus,test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
+     return res.status(200).json({enabled:supportEnabled(),canPurchase:ageStatus!=='survey_required',ageStatus,test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
     }
     if(b.action==='supportPolicySave'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
@@ -671,7 +680,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(!uuid(b.id))return res.status(400).json({error:'input'});
     if(b.action==='supportCreate'){
      const ageStatus=await supportAgeStatus(sql,id);
-     if(ageStatus!=='adult')return res.status(ageStatus==='underage'?403:409).json({error:ageStatus==='underage'?'support_underage':'survey_required'});
+     if(ageStatus==='survey_required')return res.status(409).json({error:'survey_required'});
      const kind=b.gift??'carrot',amount=giftAmount(kind,b.quantity);if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||amount===null)return res.status(400).json({error:'input'});
      // A horse policy row serializes new order reservations and policy changes.
      // Count by acceptance month; pending orders reserve capacity until confirmed expired.
@@ -692,18 +701,43 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      if(row.horse!==b.horse||Number(row.quantity)!==b.quantity||row.gift_kind!==kind||Number(row.amount)!==amount)return res.status(409).json({error:'order'});
      if(row.status!=='pending')return res.status(200).json({test:true,orderId:row.id,verify:true});
      if(!row.stripe_session&&Date.now()-Date.parse(row.created_at)>23*3600000)return res.status(409).json({error:'order_expired'});
-     const form={'mode':'payment','allowed_payment_method_types[0]':'card','locale':'ja','client_reference_id':row.id,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'metadata[gift_kind]':row.gift_kind,'line_items[0][quantity]':String(row.quantity),'line_items[0][price_data][currency]':'jpy','line_items[0][price_data][unit_amount]':String(SUPPORT_GIFTS[row.gift_kind].price),'line_items[0][price_data][product_data][name]':'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'への'+SUPPORT_GIFTS[row.gift_kind].name,'success_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=return','cancel_url':SUPPORT_ORIGIN+'/?support_order='+row.id+'&support_result=cancel'};
-     const session=row.stripe_session?await stripeTest('/'+encodeURIComponent(row.stripe_session)):await stripeTest('',form,'umapi-demo-support-'+row.id);
-     if(!validSupportSession(session,row))throw Error('stripe_mismatch');
-     const linked=await sql`UPDATE public.umapi_demo_support_orders SET stripe_session=${session.id} WHERE id=${row.id} AND user_id=${id} AND (stripe_session IS NULL OR stripe_session=${session.id}) RETURNING id`;if(!linked.length)throw Error('stripe_link');
-     if(session.status!=='open')return res.status(200).json({test:true,orderId:row.id,verify:true});
-     const url=supportCheckoutUrl(session);if(!url)throw Error('stripe_url');
-     return res.status(200).json({test:true,orderId:row.id,url});
+     // Old Checkout orders can be reconciled/canceled, never create another payment for them.
+     if(row.stripe_session?.startsWith('cs_test_'))return res.status(200).json({test:true,orderId:row.id,verify:true});
+     const form={amount:String(row.amount),currency:'jpy','payment_method_types[0]':'card',capture_method:'automatic',confirmation_method:'manual',description:'【テスト・請求なし】'+SUPPORT_HORSES[row.horse]+'への'+SUPPORT_GIFTS[row.gift_kind].name,'metadata[order_id]':row.id,'metadata[horse]':row.horse,'metadata[quantity]':String(row.quantity),'metadata[gift_kind]':row.gift_kind};
+     let intent=row.stripe_session?await stripeIntent('/'+encodeURIComponent(row.stripe_session)):await stripeIntent('',form,'umapi-demo-intent-'+row.id);
+     if(!validSupportIntent(intent,row))throw Error('stripe_mismatch');
+     // Persist the ID before confirmation: retry/verify uses the same Stripe object.
+     const linked=await sql`UPDATE public.umapi_demo_support_orders SET stripe_session=${intent.id} WHERE id=${row.id} AND user_id=${id} AND status='pending' AND (stripe_session IS NULL OR stripe_session=${intent.id}) RETURNING id`;
+     if(!linked.length)return res.status(200).json({test:true,orderId:row.id,verify:true});
+     if(['requires_payment_method','requires_confirmation'].includes(intent.status)){
+      try{intent=await stripeIntent('/'+encodeURIComponent(intent.id)+'/confirm',{payment_method:'pm_card_visa',error_on_requires_action:'true'},'umapi-demo-confirm-'+row.id);}
+      catch{intent=await stripeIntent('/'+encodeURIComponent(intent.id));}
+     }
+     if(!validSupportIntent(intent,{...row,stripe_session:intent.id}))throw Error('stripe_mismatch');
+     await saveSupportState(sql,row,id,supportIntentStatus(intent));
+     return res.status(200).json({test:true,orderId:row.id,verify:true});
     }
     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
     if(!row)return res.status(404).json({error:'order'});
-    const canPurchase=(await supportAgeStatus(sql,id))==='adult';
+    const canPurchase=(await supportAgeStatus(sql,id))!=='survey_required'&&!row.stripe_session?.startsWith('cs_test_');
+    if(b.action==='supportCancel'&&row.status==='pending'&&!row.stripe_session){
+     // No linked Stripe object means confirmation could not have begun.
+     const [canceled]=await sql`UPDATE public.umapi_demo_support_orders SET status='expired' WHERE id=${row.id} AND user_id=${id} AND stripe_session IS NULL AND status='pending' RETURNING status`;
+     if(canceled)return res.status(200).json({test:true,status:'expired',canPurchase:false,hasSession:false,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+     return res.status(409).json({error:'order_changed'});
+    }
     if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,canPurchase,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+    if(/^pi_[A-Za-z0-9]+$/.test(row.stripe_session)){
+     let intent=await stripeIntent('/'+encodeURIComponent(row.stripe_session));
+     if(!validSupportIntent(intent,row))throw Error('stripe_mismatch');
+     if(b.action==='supportCancel'&&!['succeeded','canceled'].includes(intent.status)){
+      try{intent=await stripeIntent('/'+encodeURIComponent(row.stripe_session)+'/cancel',{},'umapi-demo-cancel-intent-'+row.id);}
+      catch{intent=await stripeIntent('/'+encodeURIComponent(row.stripe_session));}
+      if(!validSupportIntent(intent,row))throw Error('stripe_mismatch');
+     }
+     const status=await saveSupportState(sql,row,id,supportIntentStatus(intent));
+     return res.status(200).json({test:true,status,canPurchase,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+    }
     let session=await stripeTest('/'+encodeURIComponent(row.stripe_session));if(!validSupportSession(session,row))throw Error('stripe_mismatch');
     if(b.action==='supportCancel'&&session.status==='open'){
      // Only Stripe can close a payable session; a concurrent payment always takes precedence.

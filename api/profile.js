@@ -20,7 +20,7 @@ module.exports = async function(req,res){
   const id=rows[0].id;
   if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
    if(!await monitorAccess(sql,rows[0].email))return res.status(403).json({error:'invite_required'});
-   const [legal]=await sql`SELECT 1 FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${'demo-2026-12-07-v1'}`;
+   const [legal]=await sql`SELECT 1 FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${'demo-2026-12-10-v2'}`;
    if(!legal)return res.status(403).json({error:'legal_required'});
   }
   stage='table';
