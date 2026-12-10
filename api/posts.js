@@ -655,10 +655,18 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
     if(b.action==='supportMemories'){
      const [horses,recent]=await Promise.all([
-      sql`SELECT horse,count(*)::int AS support_count,min(paid_at) AS first_paid,max(paid_at) AS last_paid FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' GROUP BY horse`,
+      sql`SELECT horse,count(*)::int AS support_count,COALESCE(sum(amount),0)::text AS support_amount,min(paid_at) AS first_paid,max(paid_at) AS last_paid FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' GROUP BY horse`,
       sql`SELECT id::text AS id,horse,gift_kind,quantity,paid_at FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' ORDER BY paid_at DESC NULLS LAST,id DESC LIMIT 20`
      ]);
-     return res.status(200).json({test:true,horses,recent});
+     let milestone=null;
+     if(b.orderId!==undefined){
+      if(!uuid(b.orderId))return res.status(400).json({error:'input'});
+      const [row]=await sql`SELECT target.horse,target.amount::text AS order_amount,COALESCE(sum(prior.amount),0)::text AS previous_amount,count(prior.id)::int AS previous_count
+       FROM public.umapi_demo_support_orders target LEFT JOIN public.umapi_demo_support_orders prior ON prior.user_id=target.user_id AND prior.horse=target.horse AND prior.status='paid' AND (prior.paid_at,prior.id)<(target.paid_at,target.id)
+       WHERE target.id=${b.orderId} AND target.user_id=${id} AND target.status='paid' AND target.paid_at IS NOT NULL GROUP BY target.id,target.horse,target.amount`;
+      milestone=row||null;
+     }
+     return res.status(200).json({test:true,horses,recent,milestone});
     }
     if(b.action==='supportManager'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
