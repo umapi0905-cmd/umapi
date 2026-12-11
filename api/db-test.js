@@ -2,6 +2,8 @@ const { neon } = require('@neondatabase/serverless');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  // The initial connection diagnostic is not needed by demo participants.
+  if (process.env.VERCEL_GIT_COMMIT_REF === 'demo') return res.status(404).json({ success: false });
 
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false });
