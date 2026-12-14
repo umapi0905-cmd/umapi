@@ -2,10 +2,23 @@ import { createAuthClient } from '@neondatabase/auth';
 const $ = id => document.getElementById(id);
 let auth, authBase, signup=false, user=null, busy=false, pendingEmail='', resendUntil=0, resendTimer=null;
 const status = message => { $('status').textContent=message; };
+function authErrorMessage(error, stage){
+ const code=String(error?.code||'').toUpperCase();
+ const http=Number(error?.status||error?.statusCode||0);
+ if(http===429||['TOO_MANY_REQUESTS','RATE_LIMIT_EXCEEDED'].includes(code))return '短時間に操作が集中しています。1分以上待ってから再度お試しください。';
+ if(['INVALID_EMAIL','INVALID_EMAIL_ADDRESS'].includes(code))return 'メールアドレスの形式を確認してください。入力間違いや余分な空白がないか確認してください。';
+ if(code==='PASSWORD_TOO_SHORT'||code==='PASSWORD_TOO_LONG')return 'パスワードは8〜128文字で設定してください。';
+ if(['TOO_MANY_ATTEMPTS','TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE','OTP_EXPIRED','TOKEN_EXPIRED'].includes(code))return '認証番号の有効期限または試行回数の上限に達しました。認証番号を再送してください。';
+ if(http>=500||['FAILED_TO_SEND_VERIFICATION_EMAIL','FAILED_TO_SEND_OTP','FAILED_TO_CREATE_VERIFICATION'].includes(code))return '認証サービスでエラーが発生しました。時間をおいて再試行し、解決しない場合は運営者へご連絡ください。';
+ if(stage==='signup')return '登録を完了できませんでした。入力内容をご確認ください。以前登録した場合はログイン、認証メールが届いている場合は認証番号の入力をお試しください。解決しない場合は運営者へご連絡ください。';
+ if(stage==='resend')return '認証番号を再送できませんでした。少し時間をおいて再試行してください。繰り返し失敗する場合は運営者へご連絡ください。';
+ if(stage==='verify')return '認証できませんでした。最新のメールに記載された6桁の番号をご確認ください。必要なら再送してください。';
+ return 'ログインできませんでした。メールアドレスとパスワードをご確認ください。';
+}
 const callbackURL = new URL('/account',location.origin).href;
 const otpSection=document.createElement('section');
 otpSection.hidden=true;
-otpSection.innerHTML='<h2>メールを確認してください</h2><p class="hint">メールに届いた6桁の認証番号を入力してください。</p><form id="otp-form"><label for="otp-email">メールアドレス</label><input id="otp-email" type="email" required autocomplete="email"><label for="otp-code">認証番号</label><input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button type="submit">認証する</button></form><button id="otp-resend" type="button" class="secondary">認証番号を再送</button><button id="otp-back" type="button" class="link">メールアドレスを変更・ログイン画面へ</button>';
+otpSection.innerHTML='<h2>メールを確認してください</h2><p class="hint">メールに届いた6桁の認証番号を入力してください。メールが届かない場合は、受信トレイ・迷惑メール・隔離メールをご確認ください。学校・職場のメールでは受信制限がある場合があります。届かない場合は再送し、それでも届かないときは運営者へご連絡ください。</p><form id="otp-form"><label for="otp-email">メールアドレス</label><input id="otp-email" type="email" required autocomplete="email"><label for="otp-code">認証番号</label><input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button type="submit">認証する</button></form><button id="otp-resend" type="button" class="secondary">認証番号を再送</button><button id="otp-back" type="button" class="link">メールアドレスを変更・ログイン画面へ</button>';
 $('guest').after(otpSection);
 
 const resetSection=document.createElement('section');
@@ -186,7 +199,7 @@ $('credentials').addEventListener('submit',event=>{
     const result=signup?await auth.signUp.email({email,password,name:$('name').value.trim(),callbackURL}):await auth.signIn.email({email,password,callbackURL});
     $('password').value='';
     if(result.error && ['EMAIL_NOT_VERIFIED','USER_EMAIL_NOT_VERIFIED'].includes(result.error.code)){showOtp(email);return;}
-    if(result.error){status(signup?'登録できませんでした。すでに登録済みの場合はログインするか、認証番号を入力してください。':'ログインできませんでした。メールアドレスとパスワードを確認してください。');return;}
+    if(result.error){status(authErrorMessage(result.error,signup?'signup':'signin'));return;}
     if(signup && !result.data?.user?.emailVerified){showOtp(email);return;}
     const current=await refresh();
     if(current && !current.emailVerified){showOtp(email);return;}
@@ -199,7 +212,7 @@ async function resend(email){
   showOtp(email);
   const result=await auth.emailOtp.sendVerificationOtp({email,type:'email-verification'});
   if(!result.error){resendUntil=Date.now()+60000;clearTimeout(resendTimer);resendTimer=setTimeout(()=>{resendUntil=0;},60000);}
-  status(result.error?'認証番号を再送できませんでした。時間をおいて再試行してください。':'認証メールをご確認ください。迷惑メールフォルダも確認してください。');
+  status(result.error?authErrorMessage(result.error,'resend'):'再送をリクエストしました。最新の認証メールをご確認ください。受信できない場合は迷惑メール・隔離メールもご確認ください。');
 }
 $('resend').addEventListener('click',()=>run(()=>resend($('email').value.trim())));
 const openOtp=document.createElement('button');
@@ -213,7 +226,7 @@ $('otp-form').addEventListener('submit',event=>{
     const email=$('otp-email').value.trim(),otp=$('otp-code').value.trim();
     const result=await auth.emailOtp.verifyEmail({email,otp});
     $('otp-code').value='';
-    if(result.error){status('認証できませんでした。番号や有効期限を確認してください。');return;}
+    if(result.error){status(authErrorMessage(result.error,'verify'));return;}
     signup=false;setMode();$('email').value=email;
     const current=await refresh();
     status(current?.emailVerified?'メール認証が完了しました。':'メール認証が完了しました。ログインしてください。');
