@@ -529,6 +529,36 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     return res.status(200).json({test:true,summary:{total:Number(summary[0].total),complete:Number(summary[0].complete)},page:b.page,hasMore:rows.length>30,members});
    }
 
+
+   // Temporary owner-only monitor detail view. No extra tracking or persistent exports.
+   if(b.action==='ownerMonitorParticipants'){
+    if(!platformOwner)return res.status(403).json({error:'owner_required'});
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||process.env.UMAPI_MONITOR_DETAILS==='false')return res.status(403).json({error:'test_disabled'});
+    if(!Number.isSafeInteger(b.page)||b.page<1||b.page>10000)return res.status(400).json({error:'input'});
+    const participants=await sql`SELECT a.email,a.active,(u.id IS NOT NULL) AS registered,
+     COALESCE(u."emailVerified",false) AS verified,u.name,u."createdAt" AS registered_at,
+     EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles p WHERE p.user_id=u.id::text) AS complete,
+     (SELECT count(*)::int FROM public.umapi_demo_active_days d WHERE d.user_id=u.id::text AND d.day BETWEEN (a.invited_at AT TIME ZONE 'Asia/Tokyo')::date AND (now() AT TIME ZONE 'Asia/Tokyo')::date) AS used_days,
+     (SELECT max(d.day)::text FROM public.umapi_demo_active_days d WHERE d.user_id=u.id::text AND d.day BETWEEN (a.invited_at AT TIME ZONE 'Asia/Tokyo')::date AND (now() AT TIME ZONE 'Asia/Tokyo')::date) AS last_active_day,
+     (SELECT count(DISTINCT f.horse_id)::int FROM public.umapi_demo_favorites f WHERE f.user_id=u.id::text) AS horses,
+     (SELECT count(*)::int FROM public.umapi_demo_support_orders o WHERE o.user_id=u.id::text AND o.status='paid' AND o.paid_at>=a.invited_at) AS orders
+     FROM public.umapi_demo_monitor_access a
+     LEFT JOIN LATERAL (SELECT id,name,"emailVerified","createdAt" FROM neon_auth."user" WHERE lower(trim(email))=a.email ORDER BY "emailVerified" DESC,"createdAt" DESC,id LIMIT 1) u ON true
+     WHERE a.cohort='monitor' ORDER BY a.invited_at DESC,a.email LIMIT 31 OFFSET ${(b.page-1)*30}`;
+    const entries=participants.slice(0,30);
+    let loginAvailable=false;
+    try{
+     const logins=await sql`SELECT lower(trim(u.email)) AS email,max(s."createdAt") AS last_login
+      FROM neon_auth."user" u JOIN neon_auth.session s ON s."userId"=u.id
+      JOIN public.umapi_demo_monitor_access a ON a.email=lower(trim(u.email)) AND a.cohort='monitor'
+      WHERE a.email IN (SELECT jsonb_array_elements_text(${JSON.stringify(entries.map(e=>e.email))}::jsonb))
+      AND u."emailVerified"=true AND s."createdAt">=a.invited_at GROUP BY lower(trim(u.email))`;
+     const byEmail=new Map(logins.map(x=>[x.email,x.last_login]));
+     for(const entry of entries)entry.last_login=byEmail.get(entry.email)??null;
+     loginAvailable=true;
+    }catch(e){console.warn('monitor login timestamp unavailable',e.code||'unknown');}
+    return res.status(200).json({test:true,entries,page:b.page,hasMore:participants.length>30,loginAvailable});
+   }
    if(b.action==='ownerMonitorSummary'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
@@ -558,7 +588,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
       COALESCE(sum(p.gross),0)::bigint AS gross
      FROM monitors m LEFT JOIN days d ON d.user_id=m.user_id LEFT JOIN paid p ON p.user_id=m.user_id`;
     const result={};for(const key of ['invited','stopped','registered','complete','used','repeated','today_active','week_active','supporters','orders','gross'])result[key]=Number(summary[key]);
-    return res.status(200).json({test:true,summary:result});
+    return res.status(200).json({test:true,summary:result,participantDetails:process.env.UMAPI_MONITOR_DETAILS!=='false'});
    }
    if(b.action==='ownerBehavior'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});

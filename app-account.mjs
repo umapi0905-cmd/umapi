@@ -1016,6 +1016,49 @@ window.umapiManagerEntry=function(){
  const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" data-support-memories class="btn soft block" style="width:100%;margin-bottom:10px;background:#eaf2e8;color:#193c30;font-weight:700">♡ 推し馬との思い出</button><a class="btn soft block" style="display:block;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;margin-bottom:8px" href="/guide">うまぴの使い方ガイド</a><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/legal" style="text-decoration:underline">利用規約・プライバシーポリシー</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-feedback">旧アプリ内アンケート結果</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-monitor">モニター招待管理</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理・お礼動画を送る</button>').join('')+'</div>';
 };
+
+function mountMonitorParticipants(panel,live){
+ const el=(tag,t,css)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(css)e.style.cssText=css;return e;};
+ const box=el('div',undefined,'margin-top:12px;border-top:1px solid #dfe8e1;padding-top:12px');
+ const toggle=el('button','テスト参加者一覧を表示');toggle.type='button';toggle.className='btn soft block';
+ const details=el('div');box.append(toggle,details);panel.append(box);
+ let opened=false,page=1,busy=false,generation=0;
+ const date=v=>{if(!v)return '—';const d=new Date(v);return Number.isNaN(d.getTime())?'—':d.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});};
+ async function load(){
+  if(!opened||busy||!live())return;busy=true;const request=++generation;
+  details.replaceChildren(el('p','参加者情報を取得中…','font-size:12px'));
+  try{
+   const r=await accountRequest('/api/posts',{action:'ownerMonitorParticipants',page});
+   if(!opened||!live()||generation!==request)return;
+   if(r.test!==true||r.page!==page||!Array.isArray(r.entries))throw Error('participant_data');
+   details.replaceChildren(el('p','運営者限定・テスト参加者の個人情報です。外部共有しないでください。','font-size:12px;color:#63716a;line-height:1.6;margin:10px 0'));
+   for(const x of r.entries){
+    const card=el('div',undefined,'border:1px solid #dfe8e1;border-radius:10px;padding:12px;margin:8px 0;overflow-wrap:anywhere');
+    card.append(el('strong',x.name||'名前未登録','display:block'),el('p',x.email,'margin:4px 0;overflow-wrap:anywhere;font-size:13px'),el('small',(x.active?'利用許可中':'利用停止中')+' ・ '+(!x.registered?'アカウント未登録':!x.verified?'メール未認証':x.complete?'登録完了':'メール認証済み・登録途中'),'color:#63716a;display:block;margin-bottom:8px'));
+    if(x.registered){
+     const dl=el('dl',undefined,'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 8px;margin:0;font-size:12px');
+     const item=(key,value)=>dl.append(el('dt',key,'color:#63716a'),el('dd',String(value),'margin:0;overflow-wrap:anywhere'));
+     item('アカウント登録日時',date(x.registered_at));
+     item('最終ログイン（残存セッション）',r.loginAvailable?date(x.last_login):'取得不可');
+     item('最終利用日（日本時間）',x.last_active_day||'未利用');
+     item('累計利用日数',x.used_days+'日');
+     item('現在の推し馬数',x.horses+'頭');
+     item('テストギフト決済件数',x.orders+'件');
+     card.append(dl);
+    }
+    details.append(card);
+   }
+   if(!r.entries.length)details.append(el('p','対象のテスト参加者はいません。','font-size:12px'));
+   details.append(el('p','利用日数・決済は招待登録以降。推し馬は現在の登録数。ログインは残存する認証セッションの作成日時のため、過去のログインすべてを保証しません。最終利用日もご確認ください。実際の請求はありません。','font-size:11px;color:#63716a;line-height:1.6'));
+   const nav=el('div',undefined,'display:flex;flex-wrap:wrap;gap:8px;align-items:center');
+   const btn=(label,disabled,fn)=>{const b=el('button',label);b.type='button';b.className='btn soft sm';b.disabled=disabled;b.onclick=fn;nav.append(b);};
+   btn('前へ',page===1,()=>{page--;void load();});nav.append(el('small',page+'ページ'));
+   btn('次へ',!r.hasMore,()=>{page++;void load();});btn('更新',false,()=>void load());details.append(nav);
+  }catch(e){if(opened&&live()&&generation===request){details.replaceChildren(el('p',e.apiCode==='test_disabled'?'テスト参加者一覧は無効になっています。':'参加者情報を取得できませんでした。','font-size:12px'));const retry=el('button','再試行');retry.type='button';retry.className='btn soft sm';retry.onclick=()=>void load();details.append(retry);}}
+  finally{if(generation===request)busy=false;}
+ }
+ toggle.onclick=()=>{opened=!opened;toggle.textContent=opened?'テスト参加者一覧を閉じる':'テスト参加者一覧を表示';if(opened){page=1;void load();}else{generation++;busy=false;details.replaceChildren();}};
+}
 async function mountMonitorSummary(panel){
  const account=window.umapiAccount;
  const live=()=>panel.isConnected&&window.umapiAccount===account&&account?.platformOwner===true;
@@ -1040,6 +1083,7 @@ async function mountMonitorSummary(panel){
   tile('テスト支援者',n(m.supporters)+'人',pct(m.supporters,m.complete)+'（登録完了者のうち）');
   tile('テスト支援額','¥'+n(m.gross),n(m.orders)+'件・実収益ではありません');
   panel.append(grid,el('p','開発用会員は除外。モニター招待登録後の利用日・テスト決済を集計します。停止済み参加者の過去実績も含みます。利用日は日単位の記録であり、招待当日の時刻は区別できません。Googleフォームの回答は別集計です。','font-size:11px;color:#63716a;line-height:1.65'));
+  if(r.participantDetails===true)mountMonitorParticipants(panel,live);
  }catch{if(live())message.textContent='モニター集計を取得できませんでした。最新情報に更新してください。';}
 }
 function renderOwnerDashboard(body,data,loadAudience,loadBehavior,loadTrend){
