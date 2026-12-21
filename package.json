@@ -9,6 +9,7 @@
     "@vercel/blob": "2.3.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
     "esbuild": "0.25.12"
   },
   "scripts": {

@@ -1,5 +1,6 @@
 const { neon } = require('@neondatabase/serverless');
 const {normalizeEmail,monitorAccess}=require('../lib/monitor-access.cjs');
+const memberDM=require('../lib/member-dm.cjs');
 let schemaReady=null;
 const VIDEO_MAX=100000000,VIDEO_BUDGET=600000000;
 const VIDEO_TYPES=['video/mp4','video/quicktime'];
@@ -201,6 +202,7 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_post_comments (id uuid PRIMARY KEY,post_id uuid NOT NULL REFERENCES public.umapi_demo_posts(id) ON DELETE CASCADE,user_id text NOT NULL,body text NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500),created_at timestamptz NOT NULL DEFAULT now())`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_notification_reads (recipient_id text NOT NULL, event_key text NOT NULL, read_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(recipient_id,event_key))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_user_follows (follower_id text NOT NULL,followed_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(follower_id,followed_id),CHECK(follower_id<>followed_id))`,
+  ...memberDM.schema(sql),
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_user_follows_target_idx ON public.umapi_demo_user_follows(followed_id,created_at)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_reactions_user_idx ON public.umapi_demo_post_reactions(user_id,kind,created_at DESC)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_posts_owner_idx ON public.umapi_demo_posts(user_id)`,
@@ -270,6 +272,10 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    return res.status(200).json({expiresAt:exp});
   }
   stage='write';
+  if(req.method==='POST'&&memberDM.actions.has(req.body?.action)){
+   if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+   return await memberDM.handle(sql,id,req.body,res);
+  }
   // Like history is private to the verified account. Only currently visible posts are returned.
   if(req.method==='GET'&&req.query?.likedPosts==='1'){
    const posts=await sql`SELECT p.id::text AS id,p.body,p.managed_horse,p.horse_id,p.reel_at,p.story_until,p.post_kind,p.created_at,(p.video_path<>'') AS has_video,(p.photo<>'') AS has_photo,(p.user_id='system:daily') AS daily,COALESCE(u.name,'馬の日常') AS author
@@ -383,6 +389,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const requested=followAction?req.body.target:req.query.memberProfile;
    if(typeof requested!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(requested))return res.status(400).json({error:'input'});
    const target=requested==='me'&&!followAction?id:requested;
+   if(followAction&&req.body.viewer!==undefined&&req.body.viewer!==id)return res.status(403).json({error:'account'});
    if(followAction&&(target===id||typeof req.body.active!=='boolean'))return res.status(400).json({error:'input'});
    stage='read';
    const member=await sql`SELECT id::text AS id,COALESCE(name,'うまぴユーザー') AS name FROM neon_auth."user" WHERE id::text=${target} AND "emailVerified"=true LIMIT 1`;
@@ -393,7 +400,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     else await sql`DELETE FROM public.umapi_demo_user_follows WHERE follower_id=${id} AND followed_id=${target}`;
    }
    stage='read';
-   const [counts]=await sql`SELECT (SELECT count(*)::int FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.follower_id AND u."emailVerified"=true WHERE f.followed_id=${target}) AS followers,(SELECT count(*)::int FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.followed_id AND u."emailVerified"=true WHERE f.follower_id=${target}) AS following_count,EXISTS(SELECT 1 FROM public.umapi_demo_user_follows WHERE follower_id=${id} AND followed_id=${target}) AS following`;
+   const [counts]=await sql`SELECT (SELECT count(*)::int FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.follower_id AND u."emailVerified"=true WHERE f.followed_id=${target}) AS followers,(SELECT count(*)::int FROM public.umapi_demo_user_follows f JOIN neon_auth."user" u ON u.id::text=f.followed_id AND u."emailVerified"=true WHERE f.follower_id=${target}) AS following_count,EXISTS(SELECT 1 FROM public.umapi_demo_user_follows WHERE follower_id=${id} AND followed_id=${target}) AS following,EXISTS(SELECT 1 FROM public.umapi_demo_user_follows WHERE follower_id=${target} AND followed_id=${id}) AS follows_me`;
    const list=req.method==='GET'?req.query?.connections:undefined;
    if(list!==undefined&&!['followers','following'].includes(list))return res.status(400).json({error:'input'});
    let connections;
@@ -440,11 +447,20 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     LEFT JOIN marked m ON m.event_key=v.event_key
    ), pending AS (
     SELECT horse,count(*)::int AS total FROM gifts WHERE waiting GROUP BY horse
-   )
+   ), page AS (
    SELECT *, (count(*) FILTER(WHERE NOT is_read) OVER())::int AS unread,
     (SELECT jsonb_object_agg(horse,total) FROM pending) AS awaiting
-   FROM items ORDER BY is_read ASC,created_at DESC,event_key DESC LIMIT 50`;
-   return res.status(200).json({notifications:result.map(({unread,awaiting,...item})=>item),unread:result[0]?.unread??0,awaiting:result[0]?.awaiting??{}});
+   FROM items ORDER BY is_read ASC,created_at DESC,event_key DESC LIMIT 50
+   ), dm AS (
+    SELECT count(*)::int AS dm_unread FROM public.umapi_demo_messages m
+    JOIN public.umapi_demo_user_follows f ON f.follower_id=m.sender_id AND f.followed_id=m.recipient_id
+    JOIN public.umapi_demo_user_follows r ON r.follower_id=m.recipient_id AND r.followed_id=m.sender_id
+    JOIN neon_auth."user" u ON u.id::text=m.sender_id AND u."emailVerified"=true
+    WHERE m.recipient_id=${id} AND m.read_at IS NULL
+   )
+   SELECT * FROM dm LEFT JOIN page ON true ORDER BY is_read ASC,created_at DESC,event_key DESC`;
+   const notifications=result.filter(row=>row.event_key).map(({unread,awaiting,dm_unread,...item})=>item);
+   return res.status(200).json({notifications,unread:result[0]?.unread??0,awaiting:result[0]?.awaiting??{},dmUnread:result[0]?.dm_unread??0});
   }
   if(req.method==='GET'&&req.query?.notificationPost!==undefined){
    const target=req.query.notificationPost;

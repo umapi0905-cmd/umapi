@@ -1,5 +1,6 @@
 import { homeQueue,horseMedia,reuseHomePhotos } from './home-feed.mjs';
 import { createAuthClient } from '@neondatabase/auth';
+import { createMemberDM } from './member-dm.mjs';
 import { put as putVideo } from '@vercel/blob/client';
 const PHONE_VIDEO_MAX=100000000;
 const phoneVideoType=file=>['video/mp4','video/quicktime'].includes(file?.type)?file.type:/\.mov$/i.test(file?.name||'')?'video/quicktime':/\.mp4$/i.test(file?.name||'')?'video/mp4':'';
@@ -225,6 +226,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-support-hist
 // Real gift messages inside the original DM tab; account-scoped data, no sample messages.
 let dmMount=null;
 function clearSupportDM(){
+ memberDM.clearList();
  if(!dmMount)return;
  dmMount.abort.abort();for(const url of dmMount.urls)URL.revokeObjectURL(url);
  dmMount=null;
@@ -251,6 +253,7 @@ function dmEvents(orders){
 }
 window.umapiSupportDMView=()=>'<div id="umapi-real-dm" class="dm-page"><div class="dm-title"><div><span class="eyebrow">DIRECT MESSAGE</span><h1 class="page">メッセージ</h1></div></div><div class="sec"><p class="mute">読み込み中…</p></div></div>';
 function mountSupportDM(root){
+ memberDM.sync();
  const node=root.querySelector('#umapi-real-dm'),a=window.umapiAccount;
  if(!node){clearSupportDM();if(a)delete a.dmHorse;return;}
  if(dmMount?.node===node&&dmMount.account===a)return;
@@ -258,16 +261,30 @@ function mountSupportDM(root){
  const m={node,account:a,abort:new AbortController(),urls:new Set(),loading:false};dmMount=m;
  const alive=()=>dmMount===m&&node.isConnected&&window.umapiAccount===a&&!m.abort.signal.aborted;
  const shell=()=>'<div class="dm-title"><div><span class="eyebrow">DIRECT MESSAGE</span><h1 class="page">メッセージ</h1></div><button type="button" class="btn soft sm" data-dm-refresh aria-label="メッセージを更新">更新</button></div>';
- if(a?.state!=='member'){node.innerHTML=shell()+'<div class="sec"><p class="mute">'+(a?.state==='guest'?'ログインすると推し馬からのお便りを受け取れます。':a?.state==='error'?'アカウント情報を取得できませんでした。':'アカウントを確認しています…')+'</p>'+(a?.state==='guest'?'<a class="btn primary block" href="/account">ログイン・新規登録</a>':'')+'</div>';return;}
+ if(a?.state!=='member'){node.innerHTML=shell()+'<div class="sec"><p class="mute">'+(a?.state==='guest'?'ログインすると友だちや推し馬のメッセージを確認できます。':a?.state==='error'?'アカウント情報を取得できませんでした。':'アカウントを確認しています…')+'</p>'+(a?.state==='guest'?'<a class="btn primary block" href="/account">ログイン・新規登録</a>':'')+'</div>';return;}
+ function tabs(){
+  return '<div style="display:flex;gap:4px;background:#eef3ef;border-radius:16px;margin:12px 20px 18px;padding:4px">'+
+   [['friends','友だち'],['horse','推し馬']].map(([id,label])=>{
+    const active=id===(a.dmSection||'friends');
+    return '<button class="btn" type="button" data-dm-section="'+id+'" aria-pressed="'+active+'" style="flex:1;min-height:40px;border-radius:12px;background:'+(active?'white;color:#215d43;box-shadow:0 1px 4px #153c2514':'transparent;color:#607569')+'">'+label+'</button>';
+   }).join('')+'</div>';
+ }
  function draw(scroll=false){
   if(!alive())return;
+  memberDM.clearList();
   for(const url of m.urls)URL.revokeObjectURL(url);m.urls.clear();
+  if(a.dmSection!=='horse'){
+   node.innerHTML=shell()+tabs()+'<div data-member-inbox></div>';
+   memberDM.mount(a,node.querySelector('[data-member-inbox]'));memberDM.badge();
+   if(scroll)root.scrollTop=0;
+   return;
+  }
   const events=dmEvents(a.dmOrders||[]),groups=Object.keys(horseNames).map(h=>({h,events:events.filter(e=>e.r.horse===h)})).filter(g=>g.events.length).sort((x,y)=>Date.parse(y.events.at(-1).at)-Date.parse(x.events.at(-1).at));
   const group=groups.find(g=>g.h===a.dmHorse);
   if(!group){
    const rows=groups.map(g=>{const e=g.events.at(-1);return '<button type="button" data-dm-thread="'+g.h+'" style="display:flex;align-items:center;gap:12px;width:100%;padding:16px 20px;text-align:left;border-bottom:1px solid var(--line);min-width:0">'+dmHorseAvatar(g.h,50)+'<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:5px"><b style="font-size:15px">'+horseNames[g.h]+'</b><span class="chip" style="font-size:9px">公式</span></div><p style="font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:5px">'+postEscape(e.kind==='video'?'あなた宛てのお礼動画が届いたよ！':e.body)+'</p></div><small style="font-size:10px;color:var(--mute);flex:none">'+postEscape(dmTime(e.at))+'</small><span aria-hidden="true" style="color:var(--mute)">›</span></button>';}).join('');
-   node.innerHTML=shell()+'<p style="font-size:12px;color:var(--mute);padding:0 20px 12px">推し馬から届いたお便り</p><div role="status" data-dm-status style="padding:0 20px;color:var(--mute);font-size:11px"></div>'+rows+(!groups.length&&!m.loading?'<div class="sec" style="text-align:center;padding:45px 20px"><div style="font-size:32px;margin-bottom:10px">✉️</div><b>まだメッセージはありません</b><p class="mute" style="font-size:12px;line-height:1.7;margin-top:8px">応援ギフトを贈ると、推し馬からお便りが届きます。</p></div>':'')+'<div class="dm-reply-note">テスト環境 ・ 実際の請求や支援はありません</div>';
-   if(scroll)root.scrollTop=0;return;
+   node.innerHTML=shell()+tabs()+'<p style="font-size:12px;color:var(--mute);padding:0 20px 12px">推し馬から届いたお便り</p><div role="status" data-dm-status style="padding:0 20px;color:var(--mute);font-size:11px"></div>'+rows+(!groups.length&&!m.loading?'<div class="sec" style="text-align:center;padding:45px 20px"><div style="font-size:32px;margin-bottom:10px">✉️</div><b>まだメッセージはありません</b><p class="mute" style="font-size:12px;line-height:1.7;margin-top:8px">応援ギフトを贈ると、推し馬からお便りが届きます。</p></div>':'')+'<div class="dm-reply-note">テスト環境 ・ 実際の請求や支援はありません</div>';
+   memberDM.badge();if(scroll)root.scrollTop=0;return;
   }
   const h=group.h;let lastDate='';
   const messages=group.events.map(e=>{const date=dmDate(e.at),divider=date!==lastDate?'<div class="dm-date">'+postEscape(date)+'</div>':'';lastDate=date;const r=e.r;
@@ -280,14 +297,21 @@ function mountSupportDM(root){
  function status(s){const el=node.querySelector('[data-dm-status]');if(el)el.textContent=s;}
  async function refresh(){
   if(!alive()||m.loading)return;m.loading=true;status('更新中…');
-  try{const data=await accountRequest('/api/posts',{action:'supportHistory'});if(!alive())return;if(data.test!==true||!Array.isArray(data.orders))throw Error('dm');a.dmOrders=data.orders;const before=root.scrollTop,nearBottom=root.scrollHeight-root.clientHeight-before<100;m.loading=false;draw(Boolean(a.dmHorse&&nearBottom));}
+  try{const data=await accountRequest('/api/posts',{action:'supportHistory'});if(!alive())return;if(data.test!==true||!Array.isArray(data.orders))throw Error('dm');a.dmOrders=data.orders;if(a.dmSection!=='horse')return;const before=root.scrollTop,nearBottom=root.scrollHeight-root.clientHeight-before<100;m.loading=false;draw(Boolean(a.dmHorse&&nearBottom));}
   catch{if(alive()){m.loading=false;status('取得できませんでした。更新を押して再試行してください。');}}finally{m.loading=false;}
  }
  node.addEventListener('click',async e=>{
   const back=e.target.closest('[data-dm-back]'),thread=e.target.closest('[data-dm-thread]'),refreshButton=e.target.closest('[data-dm-refresh]'),play=e.target.closest('[data-dm-play]'),save=e.target.closest('[data-dm-save]');
+  const section=e.target.closest('[data-dm-section]')?.dataset.dmSection;
+  if(section){
+   if(section===(a.dmSection||'friends'))return;
+   a.dmSection=section;delete a.dmHorse;draw(true);
+   if(section==='horse')void refresh();
+   return;
+  }
   if(back){delete a.dmHorse;draw(true);return;}
   if(thread&&Object.hasOwn(horseNames,thread.dataset.dmThread)){a.dmHorse=thread.dataset.dmThread;draw(true);return;}
-  if(refreshButton){void refresh();return;}
+  if(refreshButton){if(a.dmSection==='horse')void refresh();else void memberDM.refresh();return;}
   if(save){
    if(save.disabled||!alive())return;
    const id=save.dataset.dmSave,order=a.dmOrders?.find(r=>r.id===id&&r.horse===a.dmHorse&&r.status==='paid'&&r.gift_kind==='bouquet'&&r.thanks_sent_at);if(!order)return;
@@ -306,7 +330,7 @@ function mountSupportDM(root){
   try{const token=await obtainAccountToken();if(!alive()||!media.isConnected)return;const resp=await fetch('/api/posts?supportVideo='+encodeURIComponent(id),{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:m.abort.signal});if(!resp.ok||!isPhoneVideoResponse(resp))throw Error('video');const blob=await resp.blob();if(!alive()||!media.isConnected||!blob.size||blob.size>PHONE_VIDEO_MAX)throw Error('video');const url=URL.createObjectURL(blob);m.urls.add(url);const v=document.createElement('video');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=url;v.style.cssText='display:block;width:100%;max-height:360px;object-fit:contain;background:#101b15';media.style.padding='0';media.replaceChildren(v);status('');v.play().catch(()=>{});}
   catch{if(alive()&&media.isConnected){status('動画を再生できませんでした。もう一度お試しください。');play.disabled=false;play.textContent='▶';}}
  });
- draw(false);if(!sameAccount||!a.dmOrders)void refresh();
+ draw(false);if(a.dmSection==='horse'&&(!sameAccount||!a.dmOrders))void refresh();
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&dmMount)dmMount.node.querySelectorAll('video').forEach(v=>v.pause());});
 async function openManagerSupport(horse,{orderId,waiting=false}={}){
@@ -1923,6 +1947,7 @@ window.umapiObserveVideos=function(root){
  videoObserver=new IntersectionObserver(entries=>{for(const entry of entries){const v=entry.target;if(entry.isIntersecting&&entry.intersectionRatio>=0.55){v.play().catch(()=>{v.controls=true;});}else v.pause();}},{root,threshold:[0,0.55,1]});
  root.querySelectorAll('video.scene').forEach(v=>videoObserver.observe(v));
 };
+const memberDM=createMemberDM({request:accountRequest,escape:postEscape,day:dmDate,time:dmTime,validMemberId});
 if(document.querySelector('#app'))window.umapiObserveVideos(document.querySelector('#app'));
 
 const noticeLabels={follow:'フォローしました',like:'いいねしました',comment:'コメントしました',repost:'再投稿しました'};
@@ -1977,6 +2002,7 @@ function acceptNotifications(a,data){
   return Object.hasOwn(noticeLabels,n.kind)&&(n.kind==='follow'?validMemberId(n.actor_id):/^[0-9a-f-]{36}$/i.test(n.post_id));
  });
  a.awaiting=data.awaiting||{};
+ if(Number.isSafeInteger(data.dmUnread)&&data.dmUnread>=0){a.dmUnread=data.dmUnread;memberDM.badge();}
  a.noticeUnread=data.unread;paintNotificationBadge();return true;
 }
 async function refreshNotifications(a=window.umapiAccount,startupToken){
@@ -2078,7 +2104,10 @@ function openNotifications(){
  d.showModal();showList();void reload();
 }
 document.addEventListener('click',e=>{if(e.target.closest?.('.topbar button[aria-label="通知"],#umapi-awaiting'))openNotifications();});
-function refreshVisibleNotifications(){if(!document.hidden&&(noticeButton()||document.querySelector('[data-awaiting-horse]'))&&!document.getElementById('umapi-notifications'))void refreshNotifications();}
+function refreshVisibleNotifications(){
+ if(!document.hidden&&document.querySelector('#tabbar [data-arg="dm"],[data-awaiting-horse],.topbar button[aria-label="通知"]')&&
+    !document.querySelector('#umapi-notifications,#umapi-member-chat,[data-member-inbox]'))void refreshNotifications();
+}
 window.addEventListener('focus',refreshVisibleNotifications);
 document.addEventListener('visibilitychange',refreshVisibleNotifications);
 setInterval(refreshVisibleNotifications,60000);
@@ -2109,6 +2138,15 @@ function openMemberProfile(target,returnToPrevious=null){
    q('content').innerHTML='<p class="mute">'+postEscape(p.name)+'さん ・ 最大50人</p>'+(data.connections.length?data.connections.filter(x=>validMemberId(x.id)).map(x=>'<div style="padding:12px 0;border-bottom:1px solid #e5e9e6"><button type="button" data-mp-user="'+x.id+'" style="width:100%;text-align:left;border:0;background:transparent;color:#286348;font:inherit;font-weight:700;overflow-wrap:anywhere">'+postEscape(x.name)+'　›</button></div>').join(''):'<p class="mute">まだいません。</p>');
   }else{
    q('content').innerHTML='<div style="display:flex;align-items:center;gap:14px;margin-bottom:20px"><div style="flex:0 0 58px;height:58px;border-radius:50%;background:#eaf3ed;color:#286348;display:grid;place-items:center;font-size:24px;font-weight:700">'+postEscape(Array.from(p.name||'馬')[0])+'</div><div style="min-width:0;overflow-wrap:anywhere;font-size:20px;font-weight:700">'+postEscape(p.name)+'</div></div><div style="display:flex;gap:8px;margin-bottom:16px"><button type="button" class="btn soft" data-mp-list="following" style="flex:1">'+p.following_count+' フォロー中</button><button type="button" class="btn soft" data-mp-list="followers" style="flex:1">'+p.followers+' フォロワー</button></div>'+(p.mine?'<p class="mute">あなたのプロフィールです。</p>':'<button type="button" data-mp-follow class="btn '+(p.following?'soft':'primary')+'" aria-pressed="'+p.following+'" style="width:100%;min-height:44px">'+(p.following?'フォロー中（解除）':'フォローする')+'</button>');
+   if(!p.mine&&p.following&&p.follows_me){
+    const message=document.createElement('button');message.type='button';message.dataset.mpMessage='';
+    message.className='btn primary block';message.style.cssText='width:100%;margin-top:10px;min-height:44px';message.textContent='メッセージを送る';
+    q('content').append(message);
+   }else if(!p.mine){
+    const hint=document.createElement('p');hint.className='mute';hint.style.cssText='margin-top:10px;font-size:12px';
+    hint.textContent=p.follows_me?'フォローを返すとDMで話せます。':'相互フォローになるとDMで話せます。';
+    q('content').append(hint);
+   }
   }
  }
  async function load(body){
@@ -2119,6 +2157,7 @@ function openMemberProfile(target,returnToPrevious=null){
    if(!current())return;
    if(view.target!=='me'&&data.member?.id!==view.target)throw Error('identity');
    draw(data);q('status').textContent='';
+   if(body){void memberDM.refresh();void refreshNotifications(a);}
   }catch{
    if(current()){q('status').textContent=body?'保存結果を確認できませんでした。再試行して現在の状態を確認してください。':'プロフィールを取得できませんでした。再試行してください。';q('content').replaceChildren();q('retry').hidden=false;}
   }finally{busy=false;if(current())controls();}
@@ -2130,7 +2169,10 @@ function openMemberProfile(target,returnToPrevious=null){
   if(busy||!member||!current())return;
   const list=e.target.closest('[data-mp-list]'),person=e.target.closest('[data-mp-user]'),follow=e.target.closest('[data-mp-follow]');
   if(list||person){stack.push(view);view=list?{target:member.id,list:list.dataset.mpList}:{target:person.dataset.mpUser,list:''};q('content').replaceChildren();void load();}
-  else if(follow&&!member.mine)void load({action:'followUser',target:member.id,active:!member.following});
+  else if(e.target.closest('[data-mp-message]')&&member.following&&member.follows_me){
+   d.close();d.remove();memberDM.open(a,member.id);
+  }
+  else if(follow&&!member.mine)void load({action:'followUser',target:member.id,active:!member.following,viewer:a.user.id});
  };
  d.showModal();void load();
 }
