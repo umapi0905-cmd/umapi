@@ -1,5 +1,5 @@
-// Rank once per refresh. Only the eight selected posts will request media.
-export function rankHome(posts, interests=[], seen=new Set(), pin, now=Date.now(), random=Math.random){
+// Rank only new cards. Already displayed posts keep their positions.
+export function rankHome(posts, interests=[], seen=new Set(), pin, now=Date.now(), random=Math.random, limit=8, previous=[]){
  const prefs=new Map(interests.map(row=>[row.horse_id,row]));
  const pool=posts.map(post=>{
   const horses=(post.horse_ids||[post.horse_id]).filter(Boolean);
@@ -13,8 +13,7 @@ export function rankHome(posts, interests=[], seen=new Set(), pin, now=Date.now(
   return {post,horses,score,favorite};
  });
  const selected=[];
- let previous=[];
- while(pool.length&&selected.length<8){
+ while(pool.length&&selected.length<limit){
   let best=0,max=-Infinity;
   for(const [i,item] of pool.entries()){
    const repeat=item.horses.some(h=>previous.includes(h));
@@ -27,4 +26,40 @@ export function rankHome(posts, interests=[], seen=new Set(), pin, now=Date.now(
   previous=winner.horses;
  }
  return selected;
+}
+
+// The server cursor follows chronological order, independent of personalized display order.
+export function homeQueue(first,pin){
+ const known=new Set();
+ const prefs=first.interests||[];
+ let pending=null,remaining=[],next=null,last=[];
+ function add(page){
+  if(!Array.isArray(page.posts)||page.next&&typeof page.next!=='string')throw Error('home page');
+  if(page.next&&page.next===next)throw Error('stalled cursor');
+  for(const p of page.posts){
+   if(!p?.id||known.has(p.id))continue;
+   known.add(p.id);remaining.push(p);
+  }
+  next=page.next||null;
+ }
+ add(first);
+ return {
+  get more(){return remaining.length>0||!!next;},
+  get buffered(){return remaining.length;},
+  fetch(read){
+   if(pending)return pending;
+   if(!next)return Promise.resolve();
+   pending=read(next).then(add).finally(()=>{pending=null;});
+   return pending;
+  },
+  take(seen){
+   const cards=rankHome(remaining,prefs,seen,pin,Date.now(),Math.random,4,last);
+   pin=undefined;
+   const picked=new Set(cards.map(p=>p.id));
+   remaining=remaining.filter(p=>!picked.has(p.id));
+   const tail=cards.at(-1);
+   if(tail)last=(tail.horse_ids||[tail.horse_id]).filter(Boolean);
+   return cards;
+  }
+ };
 }

@@ -29,3 +29,34 @@ test('alternate horses when possible and handle cold starts',()=>{
  assert.deepEqual(rankHome([]),[]);
  assert.equal(rankHome([make(1,null)]).length,1);
 });
+
+test('keep the feed in groups of four across pages and skip a duplicate repost',async()=>{
+ const {homeQueue}=await import('../home-feed.mjs');
+ const posts=Array.from({length:42},(_,i)=>make(i+1,i===34?'solaris':'meisa'));
+ const q=homeQueue({posts:posts.slice(0,36),interests:prefs,next:'next'});
+ const shown=q.take(new Set());
+ assert.equal(shown[0].id,35);
+ assert.equal(shown.length,4);
+ while(q.buffered)shown.push(...q.take());
+ assert.equal(shown.length,36);
+ assert(q.more);
+ let requests=0;
+ const read=async cursor=>{requests++;assert.equal(cursor,'next');return {posts:posts.slice(35),next:null};};
+ await Promise.all([q.fetch(read),q.fetch(read)]);
+ assert.equal(requests,1);
+ shown.push(...q.take(),...q.take());
+ assert.equal(shown.length,42);
+ assert.equal(new Set(shown.map(p=>p.id)).size,42);
+ assert.equal(q.more,false);
+ assert.deepEqual(q.take(),[]);
+});
+test('retry a failed page without changing the cursor or discarding pending cards',async()=>{
+ const {homeQueue}=await import('../home-feed.mjs');
+ const q=homeQueue({posts:[make('a','dorado')],next:'cursor'});
+ await assert.rejects(q.fetch(async()=>{throw Error('network');}));
+ assert.equal(q.buffered,1);
+ await assert.rejects(q.fetch(async()=>({posts:[],next:'cursor'})));
+ await q.fetch(async cursor=>{assert.equal(cursor,'cursor');return {posts:[make('b','meisa')]};});
+ assert.deepEqual(q.take().map(p=>p.id).sort(),['a','b']);
+ assert(!q.more);
+});
