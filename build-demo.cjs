@@ -102,7 +102,7 @@ function monitorViews(original){
  });
  editView('viewHorse','viewFounder',(r,c)=>{
   c('  <div class="stats">','  <p class="lead" style="padding-top:4px">');
-  c('  <div class="race-data-note">','  <div class="divider"></div>','  <div class="cta"><button class="btn brown" data-act="gift" data-arg="${h.id}">${I.carrot}ギフトを贈る</button><button class="btn ${isOshi(h.id)?\'soft\':\'primary\'}" data-act="oshi" data-arg="${h.id}" aria-pressed="${isOshi(h.id)}">${isOshi(h.id)?I.heartF+\'推し馬に登録済み\':I.heart+\'推し馬に登録\'}</button></div>\n');
+  c('  <div class="race-data-note">','  <div class="divider"></div>','  <div class="cta"><button class="btn brown" data-act="gift" data-arg="${h.id}">${I.carrot}ギフトを贈る</button><button class="btn ${isOshi(h.id)?\'soft\':\'primary\'}" data-act="oshi" data-arg="${h.id}" aria-pressed="${isOshi(h.id)}">${isOshi(h.id)?I.heartF+\'推し馬に登録済み\':I.heart+\'推し馬に登録\'}</button></div><button type="button" class="btn soft block" style="width:100%;margin:8px 0" data-support-usage="${h.id}">支援金の使い道を見る ›</button>\n');
   c('  <div class="sec"><h3>今月の支援','  <div class="sec"><h3>ストーリー');
   r('<h3>ストーリー</h3>','<h3>馬の歩み</h3>');
   c('  ${h.ped?','  <div class="sec" style="padding-bottom:0">');

@@ -1,6 +1,7 @@
 const { neon } = require('@neondatabase/serverless');
 const {normalizeEmail,monitorAccess}=require('../lib/monitor-access.cjs');
 const memberDM=require('../lib/member-dm.cjs');
+const purposes=require('../lib/support-purpose.cjs');
 let schemaReady=null;
 const VIDEO_MAX=100000000,VIDEO_BUDGET=600000000;
 const VIDEO_TYPES=['video/mp4','video/quicktime'];
@@ -166,6 +167,11 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS extra_photos text[] NOT NULL DEFAULT ARRAY[]::text[]`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_path text NOT NULL DEFAULT ''`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS video_poster text NOT NULL DEFAULT ''`,
+  sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_purposes (
+   horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),
+   categories jsonb NOT NULL CHECK(jsonb_typeof(categories)='array'),
+   updated_at timestamptz NOT NULL DEFAULT now())`,
+  sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS activity_report boolean NOT NULL DEFAULT false`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_orders (id uuid PRIMARY KEY,user_id text NOT NULL,horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),quantity integer NOT NULL CHECK(quantity BETWEEN 1 AND 10),amount integer NOT NULL CHECK(amount=quantity*300),stripe_session text UNIQUE,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','expired')),created_at timestamptz NOT NULL DEFAULT now(),paid_at timestamptz)`,
   sql`ALTER TABLE public.umapi_demo_support_orders ADD COLUMN IF NOT EXISTS gift_kind text NOT NULL DEFAULT 'carrot', ADD COLUMN IF NOT EXISTS thanks_video_path text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS thanks_sent_at timestamptz`,
   sql`DO $$ DECLARE legacy record; BEGIN FOR legacy IN SELECT conname FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND contype='c' AND regexp_replace(pg_get_expr(conbin,conrelid),'[[:space:]()]','','g')='amount=quantity*300' LOOP EXECUTE format('ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT %I',legacy.conname); END LOOP; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND conname='umapi_demo_support_gift_price_check') THEN ALTER TABLE public.umapi_demo_support_orders ADD CONSTRAINT umapi_demo_support_gift_price_check CHECK ((gift_kind='carrot' AND amount=quantity*300) OR (gift_kind='basket' AND quantity=1 AND amount=3000) OR (gift_kind='bouquet' AND quantity=1 AND amount=10000)); END IF; END $$`,
@@ -192,6 +198,7 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS post_kind text NOT NULL DEFAULT 'normal' CHECK(post_kind IN ('normal','story','reel','reel_feed'))`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_video_slots (post_id uuid PRIMARY KEY,user_id text NOT NULL,slot int UNIQUE NOT NULL CHECK(slot BETWEEN 1 AND 20),owner_slot int NOT NULL CONSTRAINT umapi_demo_video_slots_owner_slot_v2_check CHECK(owner_slot BETWEEN 1 AND 20),pathname text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','published','discarded')),UNIQUE(user_id,owner_slot))`,
   sql`DO $umapi$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_video_slots'::regclass AND conname='umapi_demo_video_slots_owner_slot_v2_check') THEN ALTER TABLE public.umapi_demo_video_slots DROP CONSTRAINT IF EXISTS umapi_demo_video_slots_owner_slot_check; ALTER TABLE public.umapi_demo_video_slots ADD CONSTRAINT umapi_demo_video_slots_owner_slot_v2_check CHECK(owner_slot BETWEEN 1 AND 20); END IF; END; $umapi$`,
+  sql`CREATE INDEX IF NOT EXISTS umapi_demo_activity_by_horse ON public.umapi_demo_posts(managed_horse,created_at DESC) WHERE activity_report`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS managed_horse text`,
   sql`ALTER TABLE public.umapi_demo_video_slots ADD COLUMN IF NOT EXISTS private_support boolean NOT NULL DEFAULT false`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_private_video_slots (order_id uuid PRIMARY KEY REFERENCES public.umapi_demo_support_orders(id),user_id text NOT NULL,pathname text UNIQUE NOT NULL,reserved_bytes int NOT NULL CHECK(reserved_bytes BETWEEN 1 AND 100000000),media_type text NOT NULL CHECK(media_type IN ('video/mp4','video/quicktime')),expires_at timestamptz NOT NULL,state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','published','discarded')))`,
@@ -424,6 +431,13 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     UNION ALL
     SELECT md5('follow:'||f.followed_id||':'||f.follower_id),'follow',NULL::uuid,f.follower_id,f.created_at,''::text
     FROM public.umapi_demo_user_follows f WHERE f.followed_id=${id}
+    UNION ALL
+    SELECT md5('activity:'||p.id::text),'activity',p.id,p.user_id,p.created_at,p.managed_horse
+    FROM public.umapi_demo_posts p
+    WHERE p.activity_report AND p.post_kind IN ('normal','reel_feed') AND p.user_id<>${id}
+     AND EXISTS(SELECT 1 FROM public.umapi_demo_support_orders o
+      WHERE o.user_id=${id} AND o.horse=p.managed_horse AND o.status='paid' AND o.paid_at<=p.created_at)
+     AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})
    ), gifts AS (
     SELECT o.id,o.horse,o.gift_kind,o.quantity,o.amount,COALESCE(o.paid_at,o.created_at) AS paid_at,
      o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL AS waiting,
@@ -466,7 +480,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const target=req.query.notificationPost;
    if(typeof target!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(target))return res.status(400).json({error:'input'});
    stage='read';
-   const [post]=await sql`SELECT p.id::text AS id,p.body,p.photo,p.extra_photos,p.managed_horse,(p.video_path<>'') AS has_video,p.created_at,p.edited_at,COALESCE(u.name,'うまぴユーザー') AS author FROM public.umapi_demo_posts p JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE p.id=${target} AND p.user_id=${id}`;
+   const [post]=await sql`SELECT p.id::text AS id,p.activity_report,p.user_id AS author_id,(p.user_id=${id}) AS mine,p.body,p.photo,p.extra_photos,p.managed_horse,(p.video_path<>'') AS has_video,p.created_at,p.edited_at,COALESCE(u.name,'うまぴユーザー') AS author FROM public.umapi_demo_posts p JOIN neon_auth."user" u ON u.id::text=p.user_id WHERE p.id=${target} AND
+    (p.user_id=${id} OR (p.activity_report AND p.post_kind IN ('normal','reel_feed')
+     AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})))`;
    return post?res.status(200).json({post}):res.status(404).json({error:'post'});
   }
   let createdId=null,editedId=null;
@@ -711,7 +727,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      dates AS (SELECT (c.today-i)::date AS day FROM clock c CROSS JOIN generate_series(0,${days}::int-1) AS x(i)),
      paid AS (
       SELECT (o.paid_at AT TIME ZONE 'Asia/Tokyo')::date AS day,count(*)::int AS orders,COALESCE(sum(o.quantity),0)::text AS quantity,
-       COALESCE(sum(o.amount),0)::text AS gross,COALESCE(sum(round(o.amount::numeric*75/100)),0)::text AS horse_amount,
+       COALESCE(sum(o.amount),0)::text AS gross,COALESCE(sum(round(o.amount::numeric*${purposes.horseRate}::numeric/100)),0)::text AS horse_amount,
        COALESCE(sum(round(o.amount::numeric*36/1000)),0)::text AS fee
       FROM public.umapi_demo_support_orders o CROSS JOIN clock c
       WHERE o.status='paid' AND o.paid_at >= ((c.today-(${days}::int-1))::timestamp AT TIME ZONE 'Asia/Tokyo')
@@ -733,7 +749,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    if(b.action==='ownerDashboard'){
     if(!platformOwner)return res.status(403).json({error:'owner_required'});
     const [groups,metrics]=await sql.transaction([
-     sql`SELECT horse,gift_kind,count(*)::int AS orders,COALESCE(sum(quantity),0)::text AS quantity,COALESCE(sum(amount),0)::text AS gross,COALESCE(sum(round(amount::numeric*75/100)),0)::text AS horse_amount,COALESCE(sum(round(amount::numeric*36/1000)),0)::text AS fee, count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders,COALESCE(sum(quantity) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_quantity,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_gross,COALESCE(sum(round(amount::numeric*75/100)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_horse_amount,COALESCE(sum(round(amount::numeric*36/1000)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_fee FROM public.umapi_demo_support_orders WHERE status='paid' GROUP BY horse,gift_kind`,
+     sql`SELECT horse,gift_kind,count(*)::int AS orders,COALESCE(sum(quantity),0)::text AS quantity,COALESCE(sum(amount),0)::text AS gross,COALESCE(sum(round(amount::numeric*${purposes.horseRate}::numeric/100)),0)::text AS horse_amount,COALESCE(sum(round(amount::numeric*36/1000)),0)::text AS fee, count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders,COALESCE(sum(quantity) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_quantity,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_gross,COALESCE(sum(round(amount::numeric*${purposes.horseRate}::numeric/100)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_horse_amount,COALESCE(sum(round(amount::numeric*36/1000)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_fee FROM public.umapi_demo_support_orders WHERE status='paid' GROUP BY horse,gift_kind`,
      sql`SELECT (SELECT count(*)::int FROM neon_auth."user" WHERE "emailVerified"=true) AS verified_members,(SELECT count(*)::int FROM public.umapi_demo_posts WHERE user_id<>'system:daily' AND created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_posts,(SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_posts WHERE user_id<>'system:daily' AND created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_posters,(SELECT count(DISTINCT user_id)::int FROM public.umapi_demo_support_orders WHERE status='paid' AND paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS month_supporters`
     ],{isolationLevel:'RepeatableRead',readOnly:true});
     const blank=()=>({orders:0,quantity:0,gross:0,horseAmount:0,estimatedFee:0,platformGross:0,platformNet:0});
@@ -742,10 +758,31 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      for(const row of groups){if(!Object.hasOwn(horses,row.horse)||!Object.hasOwn(gifts,row.gift_kind))throw Error('unknown_support_group');const p=key==='month'?'month_':'';const item={orders:Number(row[p+'orders']),quantity:Number(row[p+'quantity']),gross:Number(row[p+'gross']),horseAmount:Number(row[p+'horse_amount']),estimatedFee:Number(row[p+'fee'])};item.platformGross=item.gross-item.horseAmount;item.platformNet=item.platformGross-item.estimatedFee;if(!Object.values(item).every(Number.isSafeInteger))throw Error('support_total');for(const target of [total,horses[row.horse],gifts[row.gift_kind]])for(const k of Object.keys(item))target[k]+=item[k];}
      return {total,horses,gifts};
     }
-    return res.status(200).json({test:true,estimate:true,horseRate:75,serviceFeeRate:25,feeRate:3.6,month:rollup('month'),all:rollup('all'),metrics:metrics[0]});
+    return res.status(200).json({test:true,estimate:true,horseRate:purposes.horseRate,serviceFeeRate:purposes.serviceFeeRate,feeRate:3.6,month:rollup('month'),all:rollup('all'),metrics:metrics[0]});
    }
-   if(['supportStatus','supportCreate','supportVerify','supportHistory','supportMemories','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
+   if(['supportUsage','supportUsageSave','supportStatus','supportCreate','supportVerify','supportHistory','supportMemories','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    if(b.action==='supportUsage'||b.action==='supportUsageSave'){
+     if(typeof b.horse!=='string'||!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'horse'});
+     if(b.action==='supportUsageSave'){
+      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
+      if(!purposes.validCategories(b.categories))return res.status(400).json({error:'categories'});
+      const [row]=await sql`INSERT INTO public.umapi_demo_support_purposes(horse,categories)
+       VALUES(${b.horse},${JSON.stringify(b.categories)}::jsonb)
+       ON CONFLICT(horse) DO UPDATE SET categories=excluded.categories,updated_at=now()
+       RETURNING categories`;
+      return res.status(200).json(row);
+     }
+     const [settings,reports]=await Promise.all([
+      sql`SELECT categories FROM public.umapi_demo_support_purposes WHERE horse=${b.horse}`,
+      sql`SELECT p.id::text AS id,p.body,p.created_at,p.photo<>'' AS has_photo,p.video_path<>'' AS has_video
+       FROM public.umapi_demo_posts p JOIN neon_auth."user" u ON u.id::text=p.user_id
+       WHERE p.activity_report AND p.managed_horse=${b.horse} AND p.post_kind IN ('normal','reel_feed')
+        AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})
+       ORDER BY p.created_at DESC,p.id DESC LIMIT 5`
+     ]);
+     return res.status(200).json({categories:settings[0]?.categories??[],reports});
+    }
     if(b.action==='supportStatus'){
      if(!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'input'});
      const [policy,ageStatus]=await Promise.all([supportAvailability(sql,b.horse),supportAgeStatus(sql,id)]);
@@ -783,9 +820,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
       CASE WHEN o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL THEN COALESCE(o.paid_at,o.created_at) END ASC NULLS LAST,
       o.paid_at DESC,o.id DESC LIMIT 100`;
      // Creator view: disclose contractual service fee, not internal platform costs.
-     const [estimate]=await sql`SELECT COALESCE(sum(round(amount::numeric*75/100)),0)::text AS horse_all,COALESCE(sum(round(amount::numeric*75/100)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS horse_month,COALESCE(sum(amount),0)::text AS gross_all,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS gross_month FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
+     const [estimate]=await sql`SELECT COALESCE(sum(round(amount::numeric*${purposes.horseRate}::numeric/100)),0)::text AS horse_all,COALESCE(sum(round(amount::numeric*${purposes.horseRate}::numeric/100)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS horse_month,COALESCE(sum(amount),0)::text AS gross_all,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS gross_month FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
      const period=(gross,horse)=>{const g=Number(gross),h=Number(horse);return {gross:g,horse:h,serviceFee:g-h};};
-     const distribution={estimate:true,horseRate:75,serviceFeeRate:25,month:period(estimate.gross_month,estimate.horse_month),all:period(estimate.gross_all,estimate.horse_all)};
+     const distribution={estimate:true,horseRate:purposes.horseRate,serviceFeeRate:purposes.serviceFeeRate,month:period(estimate.gross_month,estimate.horse_month),all:period(estimate.gross_all,estimate.horse_all)};
      return res.status(200).json({test:true,summary,orders,distribution,policy:await supportAvailability(sql,b.horse),videoEnabled:videoEnabled()});
     }
     if(b.action==='supportSendVideo'){
@@ -938,6 +975,10 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    else if(b.action==='create'){
     const {body}=b;
     const wantsVideo=b.video===true,managedHorse=b.managedHorse??null,kind=b.postKind??'normal';
+    if(b.activityReport!==undefined&&typeof b.activityReport!=='boolean')return res.status(400).json({error:'input'});
+    const activity=b.activityReport===true;
+    if(activity&&(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||!managerHorses.includes(managedHorse)))return res.status(403).json({error:'manager_required'});
+    if(activity&&!['normal','reel_feed'].includes(kind))return res.status(400).json({error:'activity_feed_required'});
     if(b.quickStory!==undefined&&typeof b.quickStory!=='boolean')return res.status(400).json({error:'input'});
     if(b.quickStory===true&&!managerHorses.includes(managedHorse))return res.status(403).json({error:'manager_required'});
     const wantsStory=kind==='story'||b.quickStory===true;
@@ -960,18 +1001,18 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(photo){const bytes=Buffer.from(photo.split(',')[1],'base64');if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)return res.status(400).json({error:'image'});}
     let inserted;
     if(wantsVideo){
-     const old=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND video_path<>'' AND post_kind=${kind}`;
+     const old=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND video_path<>'' AND post_kind=${kind} AND activity_report=${activity}`;
      if(old.length)inserted=old;
      else{
       const [slot]=await sql`SELECT pathname,reserved_bytes,media_type FROM public.umapi_demo_video_slots WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND private_support=false`;
       if(!slot)return res.status(409).json({error:'video_reservation'});
       const {head}=await import('@vercel/blob');const meta=await head(slot.pathname);
       if(!validVideo(meta,slot.pathname)||meta.contentType!==slot.media_type||meta.size>slot.reserved_bytes)return res.status(400).json({error:'video_invalid'});
-      inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND private_support=false AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,video_poster,managed_horse,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${poster},${managedHorse},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${wantsStory} THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
+      inserted=await sql`WITH claim AS (UPDATE public.umapi_demo_video_slots SET state='published' WHERE post_id=${b.id} AND user_id=${id} AND managed_horse=${managedHorse} AND state='reserved' AND private_support=false AND (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_posts WHERE id=${b.id}) RETURNING pathname) INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,video_path,video_poster,managed_horse,activity_report,post_kind,reel_at,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},'',pathname,${poster},${managedHorse},${activity},${kind},CASE WHEN ${kind} IN ('reel','reel_feed') THEN now() ELSE NULL END,CASE WHEN ${wantsStory} THEN now()+interval '24 hours' ELSE NULL END FROM claim RETURNING id`;
      }
-    }else inserted=await sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,extra_photos,managed_horse,post_kind,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},${photo},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(extras)}::jsonb)),${managedHorse},${kind},CASE WHEN ${wantsStory} THEN now()+interval '24 hours' ELSE NULL END WHERE (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots WHERE post_id=${b.id}) ON CONFLICT DO NOTHING RETURNING id`;
+    }else inserted=await sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,horse_ids,body,photo,extra_photos,managed_horse,activity_report,post_kind,story_until) SELECT ${b.id},${id},${tags[0]??null},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(tags)}::jsonb)),${body.trim()},${photo},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(extras)}::jsonb)),${managedHorse},${activity},${kind},CASE WHEN ${wantsStory} THEN now()+interval '24 hours' ELSE NULL END WHERE (SELECT count(*) FROM public.umapi_demo_posts WHERE user_id=${id})<50 AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_video_slots WHERE post_id=${b.id}) ON CONFLICT DO NOTHING RETURNING id`;
     createdId=b.id;
-    if(!inserted.length){const old=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND (video_path<>'')=${wantsVideo} AND managed_horse IS NOT DISTINCT FROM ${managedHorse}::text AND post_kind=${kind}`;if(!old.length)return res.status(429).json({error:'limit'});}
+    if(!inserted.length){const old=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${b.id} AND user_id=${id} AND (video_path<>'')=${wantsVideo} AND managed_horse IS NOT DISTINCT FROM ${managedHorse}::text AND post_kind=${kind} AND activity_report=${activity}`;if(!old.length)return res.status(429).json({error:'limit'});}
    }else return res.status(400).json({error:'input'});
   }
   stage='read';
@@ -991,7 +1032,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   return res.status(200).json({...page,createdId,editedId});
 
   async function readFeed({compact,home,horse=null,beforeTime=null,beforeId=null}){
-  const postsQuery=sql`SELECT p.id::text AS id,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.managed_horse,(p.video_path<>'') AS has_video,((CASE WHEN p.photo<>'' THEN 1 ELSE 0 END)+cardinality(p.extra_photos))::int AS photo_count,p.created_at,p.edited_at,p.user_id AS author_id,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
+  const postsQuery=sql`SELECT p.id::text AS id,p.activity_report,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.managed_horse,(p.video_path<>'') AS has_video,((CASE WHEN p.photo<>'' THEN 1 ELSE 0 END)+cardinality(p.extra_photos))::int AS photo_count,p.created_at,p.edited_at,p.user_id AS author_id,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='repost') AS reposts,
   (SELECT count(*)::int FROM public.umapi_demo_post_comments c WHERE c.post_id=p.id AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_comment_reports cr WHERE cr.comment_id=c.id AND cr.user_id=${id})) AS comments,
