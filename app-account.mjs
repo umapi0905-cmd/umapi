@@ -1,4 +1,4 @@
-import { homeQueue,horseMedia } from './home-feed.mjs';
+import { homeQueue,horseMedia,reuseHomePhotos } from './home-feed.mjs';
 import { createAuthClient } from '@neondatabase/auth';
 import { put as putVideo } from '@vercel/blob/client';
 const PHONE_VIDEO_MAX=100000000;
@@ -14,9 +14,12 @@ async function obtainAccountToken(verified=false){
  if(typeof token!=='string'||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token))throw Error('F03');
  return token;
 }
+function requestToken(){
+ if(!tokenPending)tokenPending=obtainAccountToken().finally(()=>{tokenPending=null;});
+ return tokenPending;
+}
 async function accountRequest(path,body,startupToken){
- if(!startupToken&&!tokenPending)tokenPending=obtainAccountToken().finally(()=>{tokenPending=null;});
- const token=await (startupToken||tokenPending);
+ const token=await (startupToken||requestToken());
  const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';const error=Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));error.apiCode=typeof info.error==='string'?info.error:'';throw error;}
  return response.json();
@@ -382,7 +385,9 @@ window.umapiToggleFavorite=async function(horseId){
 };
 async function syncAccount(){
   try{
-    const response=await fetch('/api/auth-config',{cache:'no-store'});
+    const config=window.umapiConfigRequest;
+    delete window.umapiConfigRequest;
+    const response=await config||await fetch('/api/auth-config',{cache:'no-store'});
     if(!response.ok) throw new Error('config');
     const {authUrl}=await response.json();
     authBase=authUrl;
@@ -391,12 +396,13 @@ async function syncAccount(){
     if(result.error) throw new Error('session');
     const user=result.data?.user;
     const startupToken=user?.emailVerified?obtainAccountToken(true):null;
-    let videoUntil=0;
+    let videoUntil=0,initialFeed;
     if(user?.emailVerified){
-      const legal=await accountRequest('/api/posts',{action:'legalStatus',bootstrap:true},startupToken);
+      const legal=await accountRequest('/api/posts',{action:'legalStatus',bootstrap:true,includeHome:true},startupToken);
       if(typeof legal.accepted!=='boolean')throw Error('legal_status');
       if(legal.invited===false||!legal.accepted){location.replace('/account');return;}
       videoUntil=legal.videoUntil;
+      if(Array.isArray(legal.feed?.posts))initialFeed=legal.feed;
       const survey=typeof legal.complete==='boolean'?legal:await accountRequest('/api/posts',{action:'surveyStatus'},startupToken);
       if(typeof survey.complete!=='boolean')throw Error('survey_status');
       if(!survey.complete){location.replace('/account');return;}
@@ -406,17 +412,16 @@ async function syncAccount(){
     if(a.state==='member'&&Number.isFinite(videoUntil)&&videoUntil>Date.now()){
       videoSession={account:a,expiresAt:videoUntil,pending:null,retryAfter:0};
     }
-    if(typeof render==='function')render();
+    if(!initialFeed&&typeof render==='function')render();
     if(a.state==='member'){
       // Reuse the verified startup token for the initial feed and profile checks.
       tokenPending=startupToken;
       behaviorRecord(a,null,null,startupToken);
       startupToken.finally(()=>{if(tokenPending===startupToken)tokenPending=null;}).catch(()=>{});
       const show=()=>{if(window.umapiAccount===a&&typeof render==='function')render();};
-      const feed=getPosts(undefined,true,startupToken).then(posts=>{
+      const feed=getPosts(undefined,true,startupToken,undefined,initialFeed).then(posts=>{
         if(window.umapiAccount!==a||Array.isArray(a.posts))return;
-        a.posts=posts;feedStartup.set(posts,startupToken);
-        setTimeout(()=>feedStartup.delete(posts),8000);
+        installHomePage(a,posts,startupToken);
         show();
       }).catch(()=>{if(window.umapiAccount===a){a.postsError=true;show();}});
       const details=Promise.allSettled([
@@ -483,8 +488,9 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#umapi-edit-profile
 let postBusy=false;
 const pendingLikes=new Set();
 const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
-async function getPosts(body,compact=false,startupToken,pin=body?.id){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1&home=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];a.platformOwner=data.platformOwner===true;}
+async function getPosts(body,compact=false,startupToken,pin=body?.id,initialFeed){const a=window.umapiAccount;const data=initialFeed??await accountRequest('/api/posts'+(compact?'?compact=1&home=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];a.platformOwner=data.platformOwner===true;}
  if(!compact)return data.posts;
+ if(!body&&!initialFeed)reuseHomePhotos(data.posts,a.posts);
  const history=homeHistory(a);
  const queue=homeQueue(data,pin,history),cards=queue.take(a.seenPosts);
  queue.turn=history.turn;
@@ -789,8 +795,10 @@ async function openPostVideo(postId){
 }
 document.addEventListener('click',e=>{const b=e.target.closest?.('[data-play-video]');if(b)void openPostVideo(b.dataset.playVideo);});
 function postPhotos(p){return [p?.photo,...(Array.isArray(p?.extra_photos)?p.extra_photos:[])].slice(0,4).map(postPhoto).filter(Boolean);}
-function photoGallery(p){const images=postPhotos(p);if(!images.length)return '';if(images.length===1)return '<img loading="lazy" decoding="async" alt="投稿写真" src="'+images[0]+'" style="'+photoStyle+'">';
- return '<div style="display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin-top:10px;max-width:100%" aria-label="投稿写真 '+images.length+'枚・横にスクロール">'+images.map((src,i)=>'<img loading="lazy" decoding="async" alt="投稿写真 '+(i+1)+' / '+images.length+'" src="'+src+'" style="display:block;flex:0 0 100%;width:100%;max-height:420px;object-fit:contain;background:#f3f5f3;border-radius:12px;scroll-snap-align:start">').join('')+'</div><p class="mute" style="font-size:12px;margin-top:4px">全'+images.length+'枚 ・ 横にスワイプ</p>';
+function photoGallery(p){
+ const priority=window.umapiAccount?.posts?.[0]===p?'loading="eager" fetchpriority="high"':'loading="lazy"';
+ const images=postPhotos(p);if(!images.length)return '';if(images.length===1)return '<img '+priority+' decoding="async" alt="投稿写真" src="'+images[0]+'" style="'+photoStyle+'">';
+ return '<div style="display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin-top:10px;max-width:100%" aria-label="投稿写真 '+images.length+'枚・横にスクロール">'+images.map((src,i)=>'<img '+(i?'loading="lazy"':priority)+' decoding="async" alt="投稿写真 '+(i+1)+' / '+images.length+'" src="'+src+'" style="display:block;flex:0 0 100%;width:100%;max-height:420px;object-fit:contain;background:#f3f5f3;border-radius:12px;scroll-snap-align:start">').join('')+'</div><p class="mute" style="font-size:12px;margin-top:4px">全'+images.length+'枚 ・ 横にスワイプ</p>';
 }
 async function loadFeedPhotos(a,posts,startupToken,subset=posts){
  const pending=subset.filter(p=>p.has_photo&&(!p.photo||Number(p.photo_count)>postPhotos(p).length));
@@ -798,7 +806,7 @@ async function loadFeedPhotos(a,posts,startupToken,subset=posts){
  // Multiple IDs return only the lead photo. Keep multi-photo posts separate.
  for(const p of pending){
   const last=batches[batches.length-1];
-  if(Number(p.photo_count)===1&&last&&(posts!==a.posts||batches.length>1)&&last.length<3&&last.every(x=>Number(x.photo_count)===1))last.push(p);else batches.push([p]);
+  if(Number(p.photo_count)===1&&last&&(posts!==a.posts||last[0]!==posts[0])&&last.length<3&&last.every(x=>Number(x.photo_count)===1))last.push(p);else batches.push([p]);
  }
  const current=()=>window.umapiAccount===a&&isCurrentFeed(a,posts);
  function failed(p){p.photoError=true;if(posts===a.posts&&p===posts[0])showBackup(document.getElementById('app'));for(const el of document.querySelectorAll('[data-feed-photo]'))if(el.dataset.feedPhoto===p.id)el.textContent='写真を取得できませんでした。更新してください。';}
@@ -974,6 +982,13 @@ window.umapiHomeGallery=function(){
  const end=q?'<div style="padding:20px 0;text-align:center"><button type="button" data-home-end class="btn soft sm">おすすめを更新</button><p class="mute" style="font-size:12px;margin-top:8px">ここで上に引いても更新できます</p></div>':'';
  return photos.map(post).join('')+end;
 };
+function installHomePage(a,posts,token){
+ a.posts=posts;
+ if(!token)return;
+ // Share this request's verified token only for the initial burst of media reads.
+ feedStartup.set(posts,token);
+ setTimeout(()=>feedStartup.delete(posts),8000);
+}
 const photoRequests=new WeakSet();
 let disposeFeed=null;
 function showBackup(root){
@@ -993,21 +1008,25 @@ function mountHomeFeed(root,registerVideos){
  let disposed=false,loading=false,failed=false;
  const live=()=>!disposed&&tail.isConnected&&a===window.umapiAccount&&a.posts===posts;
  const read=cursor=>accountRequest('/api/posts?compact=1&home=1&before='+encodeURIComponent(cursor));
+ function readPhotos(batch){
+  const pending=batch.filter(p=>p.has_photo&&(!p.photo||Number(p.photo_count)>postPhotos(p).length)&&!p.photoError&&!photoRequests.has(p));
+  if(!pending.length)return;
+  for(const p of pending)photoRequests.add(p);
+  void loadFeedPhotos(a,posts,feedStartup.get(posts),pending).finally(()=>{for(const p of pending)photoRequests.delete(p);});
+ }
+ // Start the cover immediately, without waiting on the visibility observer.
+ if(posts.length&&!queue.intro)readPhotos([posts[0]]);
  const photos=window.IntersectionObserver?new IntersectionObserver(entries=>{
   if(!live())return;
   const ids=new Set();
   for(const e of entries)if(e.isIntersecting){
    photos.unobserve(e.target);ids.add(e.target.dataset.feedPhoto);
   }
-  const batch=posts.filter(p=>ids.has(p.id)&&!photoRequests.has(p));
-  if(!batch.length)return;
-  for(const p of batch)photoRequests.add(p);
-  const token=feedStartup.get(posts);
-  void loadFeedPhotos(a,posts,token,batch).finally(()=>{for(const p of batch)photoRequests.delete(p);});
+  readPhotos(posts.filter(p=>ids.has(p.id)));
  },{root,rootMargin:'900px 0px'}):null;
  function registerPhotos(scope){
   if(photos)for(const el of scope.querySelectorAll('[data-feed-photo]'))photos.observe(el);
-  else void loadFeedPhotos(a,posts);
+  else readPhotos(posts);
  }
  const marker=window.IntersectionObserver?new IntersectionObserver(entries=>{
   if(entries.some(e=>e.isIntersecting)&&!failed)void append();
@@ -1090,16 +1109,22 @@ function mountHomeFeed(root,registerVideos){
   if(e.touches.length!==1||(start.bottom?!atEnd():root.scrollTop>3))return cancelPull();
   const dx=Math.abs(e.touches[0].clientX-start.x),dy=(e.touches[0].clientY-start.y)*(start.bottom?-1:1);
   if(dy< -6||dx>Math.max(14,dy))return cancelPull();
+  // Prepare credentials during the pull, but request no posts unless the user releases past the threshold.
+  if(dy>=30&&!start.token&&allowWarm()){
+   start.at=Date.now();
+   start.token=requestToken().catch(()=>null);
+  }
   armed=dy>=54;
   if(start.bottom&&end)end.textContent=armed?'離して更新':'↑ 引いて更新';
   else refresh.textContent=armed?'離して更新':dy>15?'↓ 引いて更新':original;
  }
  async function endPull(){
   const update=armed&&live()&&(start?.bottom?atEnd():root.scrollTop<=3);
+  const token=start?.token&&Date.now()-start.at<5000?start.token:undefined;
   cancelPull();
   if(!update)return;
   refreshing=true;refresh.textContent='更新中…';
-  try{await refreshHome();}finally{refreshing=false;if(live())cancelPull();}
+  try{await refreshHome(token);}finally{refreshing=false;if(live())cancelPull();}
  }
  const gestures={touchstart:beginPull,touchmove:movePull,touchend:endPull,touchcancel:cancelPull};
  for(const [event,handler] of Object.entries(gestures))root.addEventListener(event,handler,{passive:true});
@@ -1134,24 +1159,25 @@ window.umapiFanFeed=function(horse=''){
  if(!horse)h+='<div data-feed-tail style="display:grid;justify-items:center;gap:6px;padding:14px 0"><span class="mute" role="status"></span><button type="button" class="btn soft sm" hidden>続きを見る</button></div>';
  return h+'</section>';
 };
-async function refreshHome(){
+async function refreshHome(pullToken){
  const a=window.umapiAccount;
  if(a?.state!=='member'||postBusy)return;
  const root=document.getElementById('app');
  if(!root?.querySelector('.oshi-strip'))return;
  const button=root.querySelector('#umapi-refresh-posts');
  if(button&&!pendingLikes.size){button.disabled=true;button.textContent='更新中…';}
- if(await refreshPosts()&&window.umapiAccount===a&&root.querySelector('.oshi-strip')){
+ if(await refreshPosts(undefined,pullToken)&&window.umapiAccount===a&&root.querySelector('.oshi-strip')){
   root.scrollTop=0;
   if(typeof toast==='function')toast('おすすめを更新しました');
  }
 }
-async function refreshPosts(body){
+async function refreshPosts(body,pullToken){
  if(postBusy||pendingLikes.size){if(typeof toast==='function')toast('いいね・投稿を保存中です。少し待ってからお試しください。');return false;}
  const a=window.umapiAccount;if(a.state!=='member')return false;
  postBusy=true;
- try{let posts=await getPosts(body,true);if(body?.action==='create'){posts=await getPosts(undefined,true,undefined,body.id);if(body.managedHorse){const saved=await accountRequest('/api/posts?managerPosts=1');if(!saved.posts?.some(p=>p.id===body.id&&p.post_kind===body.postKind&&(!body.quickStory||storyActive(p))))throw Error('保存後の取得確認');}else if(!posts.some(p=>p.id===body.id&&p.mine))throw Error('保存後の取得確認');}if(window.umapiAccount!==a)return false;
-  a.posts=posts;a.postsError=false;a.horseFeeds=Object.create(null);
+ try{const token=body?undefined:(pullToken&&await pullToken?pullToken:requestToken());
+  let posts=await getPosts(body,true,token);if(body?.action==='create'){posts=await getPosts(undefined,true,undefined,body.id);if(body.managedHorse){const saved=await accountRequest('/api/posts?managerPosts=1');if(!saved.posts?.some(p=>p.id===body.id&&p.post_kind===body.postKind&&(!body.quickStory||storyActive(p))))throw Error('保存後の取得確認');}else if(!posts.some(p=>p.id===body.id&&p.mine))throw Error('保存後の取得確認');}if(window.umapiAccount!==a)return false;
+  installHomePage(a,posts,token);a.postsError=false;a.horseFeeds=Object.create(null);
   if(typeof S!=='undefined'&&S.scroll)S.scroll['fan:home']=0;
   if(body?.action==='create'||body?.action==='delete'||body?.action==='report'){const refreshMedia=async()=>{if(a.managerMediaPending)await a.managerMediaPending;return loadManagerMedia(a);};if(body.quickStory||body.postKind&&body.postKind!=='normal')await refreshMedia();else void refreshMedia();}return true;}
  catch(e){a.postError=e.message;if(typeof toast==='function')toast('投稿を処理できませんでした。通信状況を確認してください。');return false;}
@@ -1816,7 +1842,9 @@ function mountHomeVideos(root){
   const toReels=root.querySelector('#umapi-reel-feed');
   const target=a.reelTarget||first?.id;
   // Another response may render the same feed before either observer runs.
-  const kept=new Set([firstSlot,active,...videos].filter(v=>v?.hasAttribute('src')));
+  // On a refresh, keep the incoming cover ahead of the outgoing video in the two-slot pool.
+  const cover=videos.find(v=>v.dataset.homeVideo===a.posts?.[0]?.id);
+  const kept=new Set([cover,firstSlot,active,...videos].filter(v=>v?.hasAttribute('src')));
   let count=staged.size;
   for(const v of kept){
    if((toReels&&v.dataset.homeVideo!==target)||count>=2)releaseStream(v);

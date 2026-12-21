@@ -85,3 +85,18 @@ export function homeQueue(first,pin,history={}){
   }
  };
 }
+
+// Only the same member's immediately preceding page is considered. Fresh metadata
+// determines visibility and order. Never carry forward reactions, text or errors.
+export function reuseHomePhotos(posts,previous){
+ if(!Array.isArray(previous))return;
+ const loaded=new Map(previous.filter(p=>p.photo&&!p.photoError).map(p=>[p.id,p]));
+ for(const p of posts){
+  const old=loaded.get(p.id);
+  if(!old||!p.has_photo||p.photo||!p.created_at||p.created_at!==old.created_at||
+     p.author_id!==old.author_id||p.edited_at!==old.edited_at||p.photo_count!==old.photo_count||
+     p.photo_count!==1+(old.extra_photos?.length||0))continue;
+  p.photo=old.photo;
+  p.extra_photos=old.extra_photos;
+ }
+}

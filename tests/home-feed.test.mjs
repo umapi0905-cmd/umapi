@@ -75,3 +75,22 @@ test('rotate covers, prioritize arrivals and never invent a post',async()=>{
  assert.equal(first({leads:['a'],candidates:['a','c']}),'b');
  assert.equal(homeQueue({posts:[]}).take().length,0);
 });
+
+import {reuseHomePhotos} from '../home-feed.mjs';
+test('refresh reuses only complete unchanged photos on the new authorized page',()=>{
+ const item=make('a','solaris',{has_photo:true,photo_count:2,author_id:'user',edited_at:null});
+ const old={...item,photo:'one',extra_photos:['two'],likes:10};
+ const page=[{...item,likes:12}];
+ reuseHomePhotos(page,[old,{...old,id:'removed'}]);
+ assert.deepEqual(page,[{...old,likes:12}]);
+ for(const diff of [{edited_at:'later'},{created_at:'later'},{photo_count:1},{has_photo:false},{id:'new'},{author_id:'other'}]){
+  const fresh={...item,...diff};
+  reuseHomePhotos([fresh],[old]);
+  assert.equal(fresh.photo,undefined);
+ }
+ for(const diff of [{photoError:true},{extra_photos:[]}]){
+  const fresh={...item};
+  reuseHomePhotos([fresh],[{...old,...diff}]);
+  assert.equal(fresh.photo,undefined);
+ }
+});

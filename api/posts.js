@@ -230,14 +230,16 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    }
    const bootstrap=action==='legalStatus'&&req.body.bootstrap===true;
    const acceptance=()=>sql`SELECT accepted_at,CASE WHEN ${bootstrap} THEN EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) END AS complete FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${version}`;
-   // Run read-only stream lookups together. All gates below still apply before storage access.
-   let checked;
+   // Overlap independent permission reads. A legalAccept write still needs a fresh read afterwards.
+   const checkHome=bootstrap||action==='photos'||action==='videoPosters'||
+    (req.method==='GET'&&req.query?.home==='1'&&req.query?.compact==='1');
    const checkStream=streaming&&req.query.supportVideo===undefined&&uuid(req.query.video);
-   const [invited,batch]=await Promise.all([
+   const [invited,batch,checked]=await Promise.all([
     monitorAccess(sql,rows[0].email),
-    checkStream?sql.transaction([acceptance(),postVideo(req.query.video)]):null
+    checkStream?sql.transaction([acceptance(),postVideo(req.query.video)]):null,
+    checkHome&&!checkStream?acceptance():null
    ]);
-   if(batch)[checked,streamRows]=batch;
+   if(batch)streamRows=batch[1];
    if(!invited){
     if(action==='legalStatus')return res.status(200).json({version,accepted:false,invited:false,acceptedAt:null});
     if(!['supportVerify','supportCancel','supportHistory'].includes(action))return res.status(403).json({error:'invite_required'});
@@ -246,10 +248,16 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(req.body.version!==version||req.body.agree!==true)return res.status(400).json({error:'legal_version'});
     await sql`INSERT INTO public.umapi_demo_legal_acceptances(user_id,version) VALUES(${id},${version}) ON CONFLICT DO NOTHING`;
    }
-   const [legal]=checked??await acceptance();
+   const [legal]=batch?.[0]??checked??await acceptance();
    if(bootstrap&&legal){
     const complete=legal.complete===true;
-    return res.status(200).json({version,accepted:true,invited:true,acceptedAt:legal.accepted_at,complete,videoUntil:complete?issueVideoSession(res,id,payload):0});
+    const status={version,accepted:true,invited:true,acceptedAt:legal.accepted_at,complete,videoUntil:complete?issueVideoSession(res,id,payload):0};
+    // The optional first page is only available after all onboarding checks pass.
+    if(complete&&req.body.includeHome===true){
+     try{status.feed=await readFeed({compact:true,home:true});}
+     catch{console.warn('initial home unavailable');} // Client can retry the ordinary GET.
+    }
+    return res.status(200).json(status);
    }
    if(action==='legalStatus'||action==='legalAccept')return res.status(200).json({version,accepted:!!legal,invited:true,acceptedAt:legal?.accepted_at??null});
    // Preserve reconciliation/cancellation and past order access even if consent has not yet been given.
@@ -943,6 +951,12 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     !Number.isFinite(Date.parse(pair[0]))||new Date(pair[0]).toISOString().slice(0,23)!==pair[0].slice(0,23))return res.status(400).json({error:'cursor'});
    [beforeTime,beforeId]=pair;
   }
+  const page=await readFeed({compact,home,horse,beforeTime,beforeId});
+  if(beforeTime)return res.status(200).json(page);
+  if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
+  return res.status(200).json({...page,createdId,editedId});
+
+  async function readFeed({compact,home,horse=null,beforeTime=null,beforeId=null}){
   const postsQuery=sql`SELECT p.id::text AS id,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.managed_horse,(p.video_path<>'') AS has_video,((CASE WHEN p.photo<>'' THEN 1 ELSE 0 END)+cardinality(p.extra_photos))::int AS photo_count,p.created_at,p.edited_at,p.user_id AS author_id,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='repost') AS reposts,
@@ -977,8 +991,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   const last=more?candidates[35]:null;
   const next=last?last.activity_key+'_'+last.id:null;
   const posts=candidates.slice(0,36).map(({activity_key,...p})=>p);
-  if(beforeTime)return res.status(200).json({posts,next});
-  if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
-  return res.status(200).json({posts,daily,...(home?{interests,next}:{}),createdId,editedId,videoEnabled:videoEnabled(),managerHorses,platformOwner});
+  if(beforeTime)return {posts,next};
+  return {posts,daily,...(home?{interests,next}:{}),videoEnabled:videoEnabled(),managerHorses,platformOwner};
+  }
  }catch(e){console.error('posts failure',stage,e.code||(['stripe_mode','stripe_mismatch','stripe_request','support_save','test_disabled'].includes(e.message)?e.message:'unknown'));if(res.headersSent){res.destroy?.();return;}return res.status(503).json({error:'unavailable',stage,code:typeof e.code==='string'&&/^[A-Z0-9]{5}$/.test(e.code)?e.code:undefined});}
 };

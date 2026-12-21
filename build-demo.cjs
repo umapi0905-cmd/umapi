@@ -118,6 +118,11 @@ original=monitorViews(original);
 const end='</body>';
 if(original.split(end).length!==2)throw new Error('Body anchor not unique');
 const accountVersion=/^[a-f0-9]{40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?'?v='+process.env.VERCEL_GIT_COMMIT_SHA.slice(0,12):'';
+// Start downloading the home module, public cover and public auth configuration while parsing the page.
+replaceOnce('<meta charset="utf-8">',`<meta charset="utf-8">
+<link rel="modulepreload" href="/app-account.bundle.js${accountVersion}">
+<link rel="preload" as="image" href="/media/solaris_2.jpg" fetchpriority="high">
+<script>window.umapiConfigRequest=fetch('/api/auth-config',{cache:'no-store'}).then(r=>r.ok?r:null).catch(()=>null);</script>`);
 original=original.replace(end,'<script type="module" src="/app-account.bundle.js'+accountVersion+'"></script>'+end);
 fs.writeFileSync(path.join(out,'index.html'),original);
 const accountHtml=fs.readFileSync(path.join(__dirname,'account.html'),'utf8').replace('/auth.bundle.js','/auth.bundle.js'+accountVersion).replace('デモ版｜投稿・支援履歴の保存は準備中です。','デモ版｜実際の決済・送金は行いません。');
