@@ -1,3 +1,4 @@
+import { openHorseGuide } from './horse-guide.mjs';
 import { giftEstimate, usagePanel } from './support-purpose.mjs';
 import { homeQueue,horseMedia,reuseHomePhotos } from './home-feed.mjs';
 import { createAuthClient } from '@neondatabase/auth';
@@ -468,6 +469,46 @@ async function favoritesRequest(body){const data=await accountRequest('/api/favo
 async function profileRequest(body){const data=await accountRequest('/api/profile',body);if(typeof data.profile?.bio!=='string'||typeof data.profile?.photo!=='string')throw Error('profile');return data.profile;}
 const safePhoto=value=>typeof value==='string'&&value.length<=180000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
 window.umapiProfilePhoto=()=>safePhoto(window.umapiAccount?.profile?.photo);
+async function finishHorseGuide(a){
+ if(!a.guidePending||window.umapiAccount!==a)return;
+ const key='umapi.guide.done.'+a.user.id;
+ try{localStorage.setItem(key,'1');}catch{}
+ try{
+  const result=await accountRequest('/api/posts',{action:'finishHorseGuide'});
+  if(result.finished){a.guidePending=false;try{localStorage.removeItem(key);}catch{}}
+ }catch{} // A local completion is retried on the next normal visit.
+}
+function startHorseGuide(a){
+ if(a?.state!=='member'||window.umapiAccount!==a)return;
+ openHorseGuide({
+  account:a,accountCurrent:()=>window.umapiAccount===a,request:accountRequest,photo:postPhoto,escape:postEscape,
+  reels:async()=>{
+   if(!Array.isArray(a.managerMedia)||a.managerMediaError)await loadManagerMedia(a);
+   if(a.managerMediaError)throw Error('media');
+   return reelRows(a);
+  },
+  play:(video,row,mode,signal,current,status)=>{
+   if(mode==='reels')video.addEventListener('playing',()=>{if(current()&&!document.hidden)behaviorRecord(a,'reel',row.id);},{once:true});
+   return attachDialogVideo(video,row.id,a,signal,current,status);
+  },
+  save:async horseId=>{
+   if(saving||window.umapiAccount!==a)throw Error('busy');
+   saving=true;
+   try{
+    const data=await favoritesRequest({horseId,saved:true});
+    if(window.umapiAccount!==a||!data.favorites.includes(horseId))throw Error('save');
+    a.favorites=data.favorites;a.followedAt=data.followedAt||{};a.favoriteMessage='保存しました。';
+    if(typeof render==='function')render();
+   }finally{saving=false;}
+  },
+  finish:()=>void finishHorseGuide(a),
+  home:()=>document.querySelector('#tabbar [data-arg="home"]')?.click(),
+  gift:horseId=>void window.umapiOpenSupport(horseId)
+ });
+}
+document.addEventListener('click',e=>{
+ if(e.target.closest?.('[data-horse-guide]'))startHorseGuide(window.umapiAccount);
+});
 window.umapiToggleFavorite=async function(horseId){
  const a=window.umapiAccount;
  if(saving)return;
@@ -492,17 +533,21 @@ async function syncAccount(){
     if(result.error) throw new Error('session');
     const user=result.data?.user;
     const startupToken=user?.emailVerified?obtainAccountToken(true):null;
-    let videoUntil=0,initialFeed;
+    let videoUntil=0,initialFeed,showGuide=false;
+    const params=new URL(location.href).searchParams;
+    let directLink=params.has('reel')||params.has('support_order');
+    try{directLink||=!!sessionStorage.getItem('umapiSharedReel');}catch{}
     if(user?.emailVerified){
       const legal=await accountRequest('/api/posts',{action:'legalStatus',bootstrap:true,includeHome:true},startupToken);
       if(typeof legal.accepted!=='boolean')throw Error('legal_status');
       if(legal.invited===false||!legal.accepted){location.replace('/account');return;}
-      videoUntil=legal.videoUntil;
+      videoUntil=legal.videoUntil;showGuide=legal.showHorseGuide===true;
       if(Array.isArray(legal.feed?.posts))initialFeed=legal.feed;
       const survey=typeof legal.complete==='boolean'?legal:await accountRequest('/api/posts',{action:'surveyStatus'},startupToken);
       if(typeof survey.complete!=='boolean')throw Error('survey_status');
       if(!survey.complete){location.replace('/account');return;}
     }
+    document.getElementById('horse-guide')?.close();
     window.umapiAccount=user?.emailVerified?{state:'member',user:{name:String(user.name||''),id:String(user.id||'')}}:{state:'guest'};
     const a=window.umapiAccount;
     if(a.state==='member'&&Number.isFinite(videoUntil)&&videoUntil>Date.now()){
@@ -521,12 +566,19 @@ async function syncAccount(){
         show();
       }).catch(()=>{if(window.umapiAccount===a){a.postsError=true;show();}});
       const details=Promise.allSettled([
-        favoritesRequest().then(data=>{a.favorites=data.favorites;a.followedAt=data.followedAt||{};}).catch(()=>{a.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。';}),
+        favoritesRequest().then(data=>{if(!a.favorites){a.favorites=data.favorites;a.followedAt=data.followedAt||{};}}).catch(()=>{if(!a.favorites)a.favoriteMessage='推し馬を取得できませんでした。再読み込みしてください。';}),
         profileRequest().then(data=>{a.profile=data;}).catch(()=>{a.profileError=true;})
       ]).then(show);
       void refreshNotifications(a,startupToken);
       void loadManagerMedia(a,startupToken).then(()=>resumeSharedReel(a));
       resumeSupportReturn(a);
+      if(showGuide&&!directLink){
+        a.guidePending=true;
+        let seen=false;
+        try{seen=localStorage.getItem('umapi.guide.done.'+a.user.id)==='1';}catch{}
+        if(seen)void finishHorseGuide(a);
+        else if(!document.querySelector('dialog[open]'))startHorseGuide(a);
+      }
       await Promise.allSettled([feed,details]);
       return;
     }
@@ -1470,7 +1522,7 @@ async function openFanComments(postId){
  d.showModal();await load();
 }
 window.umapiManagerEntry=function(){
- const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" data-support-memories class="btn soft block" style="width:100%;margin-bottom:10px;background:#eaf2e8;color:#193c30;font-weight:700">♡ 推し馬との思い出</button><a class="btn soft block" style="display:block;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;margin-bottom:8px" href="/guide">うまぴの使い方ガイド</a><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/legal" style="text-decoration:underline">利用規約・プライバシーポリシー</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-feedback">旧アプリ内アンケート結果</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-monitor">モニター招待管理</button></div>':'');if(!a.managerHorses?.length)return saved;
+ const a=window.umapiAccount;if(a?.state!=='member')return '';const saved='<div class="sec"><button type="button" data-horse-guide class="btn soft block" style="width:100%;margin-bottom:10px">3つの質問で推し馬を探す</button><button type="button" data-support-memories class="btn soft block" style="width:100%;margin-bottom:10px;background:#eaf2e8;color:#193c30;font-weight:700">♡ 推し馬との思い出</button><a class="btn soft block" style="display:block;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;margin-bottom:8px" href="/guide">うまぴの使い方ガイド</a><button type="button" class="btn soft" style="width:100%" data-liked-posts>いいねした投稿</button><p class="mute" style="font-size:11px;line-height:1.6;margin-top:8px">テスト版ではサービス改善のため、利用日とリール・ストーリーの閲覧を日単位で記録します。<a href="/legal" style="text-decoration:underline">利用規約・プライバシーポリシー</a></p></div>'+(a.platformOwner===true?'<div class="sec"><h3>うまぴ運営者専用</h3><p class="mute" style="font-size:12px;margin:8px 0">全頭の支援・収益・利用状況</p><button type="button" class="btn primary block" id="umapi-owner-open">経営ダッシュボード</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-members">ユーザー管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-listings">掲載馬・発信者管理</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-feedback">旧アプリ内アンケート結果</button><button type="button" class="btn soft block" style="margin-top:8px;width:100%" id="umapi-owner-monitor">モニター招待管理</button></div>':'');if(!a.managerHorses?.length)return saved;
  return saved+'<div class="sec"><h3>馬の管理</h3><p class="mute" style="margin:6px 0 10px">担当馬の日常をファンに届けましょう。</p><button type="button" class="btn primary" style="width:100%" id="umapi-manager-open">馬の管理画面</button><h3 style="margin:16px 0 6px;font-size:14px">支援・お礼動画</h3>'+a.managerHorses.filter(h=>Object.hasOwn(horseNames,h)).map(h=>'<button type="button" class="btn soft block" data-direct-support="'+h+'" style="margin-top:8px;text-align:left;padding:12px">💌 '+horseNames[h]+'｜支援管理<span data-awaiting-horse="'+h+'"></span></button>').join('')+'</div>';
 };
 

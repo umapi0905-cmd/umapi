@@ -190,6 +190,7 @@ module.exports = async function(req,res){
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_monitor_migrations (name text PRIMARY KEY)`,
   sql`WITH once AS (INSERT INTO public.umapi_demo_monitor_migrations(name) VALUES('initial-dev-members-v1') ON CONFLICT DO NOTHING RETURNING name) INSERT INTO public.umapi_demo_monitor_access(email,cohort) SELECT DISTINCT lower(trim(u.email)),'development' FROM once CROSS JOIN neon_auth."user" u JOIN public.umapi_demo_legal_acceptances a ON a.user_id=u.id::text WHERE u."emailVerified"=true AND u.email IS NOT NULL AND trim(u.email)<>'' ON CONFLICT DO NOTHING`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_audience_profiles (user_id text PRIMARY KEY,birth_date date NOT NULL,gender text,region text,interests text[] NOT NULL DEFAULT ARRAY[]::text[],source text,updated_at timestamptz NOT NULL DEFAULT now())`,
+  sql`ALTER TABLE public.umapi_demo_audience_profiles ADD COLUMN IF NOT EXISTS horse_guide_pending boolean NOT NULL DEFAULT false`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_policy (horse text PRIMARY KEY CHECK(horse IN ('solaris','dorado','meisa')),settings jsonb NOT NULL DEFAULT '{"carrot":{"open":true,"limit":null},"basket":{"open":true,"limit":null},"bouquet":{"open":true,"limit":null}}'::jsonb)`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_horse_month_idx ON public.umapi_demo_support_orders(horse,gift_kind,created_at) WHERE status IN ('pending','paid')`,
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS managed_horse text`,
@@ -238,7 +239,10 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     return res.status(403).json({error:'invite_unavailable'});
    }
    const bootstrap=action==='legalStatus'&&req.body.bootstrap===true;
-   const acceptance=()=>sql`SELECT accepted_at,CASE WHEN ${bootstrap} THEN EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) END AS complete FROM public.umapi_demo_legal_acceptances WHERE user_id=${id} AND version=${version}`;
+   const acceptance=()=>sql`SELECT l.accepted_at,p.user_id IS NOT NULL AS complete,p.horse_guide_pending
+    FROM public.umapi_demo_legal_acceptances l
+    LEFT JOIN public.umapi_demo_audience_profiles p ON ${bootstrap} AND p.user_id=l.user_id
+    WHERE l.user_id=${id} AND l.version=${version}`;
    // Overlap independent permission reads. A legalAccept write still needs a fresh read afterwards.
    const checkHome=bootstrap||action==='photos'||action==='videoPosters'||
     (req.method==='GET'&&req.query?.home==='1'&&req.query?.compact==='1');
@@ -260,7 +264,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
    const [legal]=batch?.[0]??checked??await acceptance();
    if(bootstrap&&legal){
     const complete=legal.complete===true;
-    const status={version,accepted:true,invited:true,acceptedAt:legal.accepted_at,complete,videoUntil:complete?issueVideoSession(res,id,payload):0};
+    const status={version,accepted:true,invited:true,acceptedAt:legal.accepted_at,complete,showHorseGuide:legal.horse_guide_pending===true,videoUntil:complete?issueVideoSession(res,id,payload):0};
     // The optional first page is only available after all onboarding checks pass.
     if(complete&&req.body.includeHome===true){
      try{status.feed=await readFeed({compact:true,home:true});}
@@ -555,13 +559,18 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(!saved.length){const [r]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_test_feedback WHERE user_id=${id}) AS complete`;return res.status(409).json({error:r?.complete?'feedback_already_completed':'survey_required'});}
     return res.status(200).json({complete:true});
    }
+   if(b.action==='finishHorseGuide'){
+    if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
+    await sql`UPDATE public.umapi_demo_audience_profiles SET horse_guide_pending=false WHERE user_id=${id} AND horse_guide_pending`;
+    return res.status(200).json({finished:true});
+   }
    if(['surveyStatus','surveyGet','surveySave'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='surveyStatus'){const [row]=await sql`SELECT EXISTS(SELECT 1 FROM public.umapi_demo_audience_profiles WHERE user_id=${id}) AS complete`;return res.status(200).json({complete:row?.complete===true});}
     if(b.action==='surveySave'){
      const p=validateSurvey(b);if(!p)return res.status(400).json({error:'survey_input'});
      // One registration per verified account. The primary key makes concurrent submissions safe.
-     const saved=await sql`INSERT INTO public.umapi_demo_audience_profiles(user_id,birth_date,gender,region,interests,source) VALUES (${id},${p.birthDate}::date,${p.gender},${p.region},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(p.interests)}::jsonb)),${p.source}) ON CONFLICT(user_id) DO NOTHING RETURNING user_id`;
+     const saved=await sql`INSERT INTO public.umapi_demo_audience_profiles(user_id,horse_guide_pending,birth_date,gender,region,interests,source) VALUES (${id},true,${p.birthDate}::date,${p.gender},${p.region},ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(p.interests)}::jsonb)),${p.source}) ON CONFLICT(user_id) DO NOTHING RETURNING user_id`;
      if(!saved.length)return res.status(409).json({error:'survey_already_completed'});
     }
     const [p]=await sql`SELECT birth_date::text AS "birthDate",gender,region,interests,source FROM public.umapi_demo_audience_profiles WHERE user_id=${id}`;

@@ -95,6 +95,7 @@ function monitorViews(original){
   r('今日の投稿はここまで。<br>推し馬を増やすと、タイムラインが賑やかになります。','気になる馬を見つけたら、プロフィールを見てみよう。');
  });
  editView('viewDiscover','viewCommunity',(r,c)=>{
+  r('名前・性格・毛色から、あなたの「好き」にぴったりの馬を発見。</p>', '名前・性格・毛色から、あなたの「好き」にぴったりの馬を発見。</p>${window.umapiAccount?.state==="member" ? \'<div style="padding:0 16px 14px"><button class="btn primary block" style="width:100%" type="button" data-horse-guide>3つの質問で推し馬を探す</button></div>\' : ""}');
   r("const fs=['すべて','現役競走馬','馬術馬','引退馬','産駒','乗馬'];","const fs=['すべて',...new Set(S.horses.map(h=>h.type).filter(Boolean))];");
   r("const popularTags=[...PERSONALITY_TAGS,...COAT_TAGS,...S.horses.flatMap(h=>(HORSE_TAG_DEFAULTS[h.id]?.features||[]))];","const popularTags=[...new Set(S.horses.flatMap(h=>{const t=HORSE_TAG_DEFAULTS[h.id]||{};return [...(t.personality||[]),...(t.features||[]),t.coat].filter(Boolean);} ))];");
   r('<small class="num">サポーター ${h.supporters.toLocaleString()}人</small>','');
