@@ -417,20 +417,34 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     UNION ALL
     SELECT md5('follow:'||f.followed_id||':'||f.follower_id),'follow',NULL::uuid,f.follower_id,f.created_at,''::text
     FROM public.umapi_demo_user_follows f WHERE f.followed_id=${id}
+   ), gifts AS (
+    SELECT o.id,o.horse,o.gift_kind,o.quantity,o.amount,COALESCE(o.paid_at,o.created_at) AS paid_at,
+     o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL AS waiting,
+     COALESCE(u.name,'うまぴユーザー') AS supporter
+    FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id
+    WHERE o.status='paid' AND o.horse IN (SELECT jsonb_array_elements_text(${JSON.stringify(managerHorses)}::jsonb))
    ), visible AS (
-    SELECT e.*,COALESCE(u.name,'うまぴユーザー') AS author FROM events e JOIN neon_auth."user" u ON u.id::text=e.actor_id
+    SELECT e.*,COALESCE(u.name,'うまぴユーザー') AS author,NULL::jsonb AS gift FROM events e JOIN neon_auth."user" u ON u.id::text=e.actor_id
+    UNION ALL
+    SELECT md5('gift:'||g.id::text),'gift',NULL::uuid,NULL::text,g.paid_at,''::text,g.supporter,
+     jsonb_build_object('id',g.id,'horse',g.horse,'gift_kind',g.gift_kind,'quantity',g.quantity,'amount',g.amount,'waiting',g.waiting)
+    FROM gifts g
    ), marked AS (
     INSERT INTO public.umapi_demo_notification_reads(recipient_id,event_key)
     SELECT ${id},event_key FROM visible WHERE event_key IN(SELECT jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb))
     ON CONFLICT DO NOTHING RETURNING event_key
    ), items AS (
-    SELECT v.event_key,v.kind,v.post_id::text AS post_id,v.actor_id,v.created_at,v.excerpt,v.author,
+    SELECT v.event_key,v.kind,v.post_id::text AS post_id,v.actor_id,v.created_at,v.excerpt,v.author,v.gift,
     (nr.event_key IS NOT NULL OR m.event_key IS NOT NULL) AS is_read
     FROM visible v LEFT JOIN public.umapi_demo_notification_reads nr ON nr.recipient_id=${id} AND nr.event_key=v.event_key
     LEFT JOIN marked m ON m.event_key=v.event_key
+   ), pending AS (
+    SELECT horse,count(*)::int AS total FROM gifts WHERE waiting GROUP BY horse
    )
-   SELECT *, (count(*) FILTER(WHERE NOT is_read) OVER())::int AS unread FROM items ORDER BY is_read ASC,created_at DESC,event_key DESC LIMIT 50`;
-   return res.status(200).json({notifications:result.map(({unread,...item})=>item),unread:result[0]?.unread??0});
+   SELECT *, (count(*) FILTER(WHERE NOT is_read) OVER())::int AS unread,
+    (SELECT jsonb_object_agg(horse,total) FROM pending) AS awaiting
+   FROM items ORDER BY is_read ASC,created_at DESC,event_key DESC LIMIT 50`;
+   return res.status(200).json({notifications:result.map(({unread,awaiting,...item})=>item),unread:result[0]?.unread??0,awaiting:result[0]?.awaiting??{}});
   }
   if(req.method==='GET'&&req.query?.notificationPost!==undefined){
    const target=req.query.notificationPost;
@@ -746,8 +760,12 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     if(b.action==='supportManager'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
+     if(b.orderId!==undefined&&!uuid(b.orderId))return res.status(400).json({error:'input'});
      const [summary]=await sql`SELECT count(*)::int AS orders,COALESCE(sum(amount),0)::text AS amount,COALESCE(sum(quantity) FILTER (WHERE gift_kind='carrot'),0)::text AS carrots,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NULL)::int AS awaiting,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_amount,count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders, count(*) FILTER (WHERE gift_kind='carrot')::int AS carrot_orders,count(*) FILTER (WHERE gift_kind='basket')::int AS basket_orders,count(*) FILTER (WHERE gift_kind='bouquet')::int AS bouquet_orders,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NOT NULL)::int AS sent FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
-     const orders=await sql`SELECT o.id::text AS id,o.gift_kind,o.quantity,o.amount,o.paid_at,o.thanks_sent_at,COALESCE(u.name,'うまぴユーザー') AS supporter FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id WHERE o.horse=${b.horse} AND o.status='paid' ORDER BY (o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL) DESC,o.paid_at DESC LIMIT 100`;
+     const orders=await sql`SELECT o.id::text AS id,o.gift_kind,o.quantity,o.amount,o.paid_at,o.thanks_sent_at,COALESCE(u.name,'うまぴユーザー') AS supporter FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id WHERE o.horse=${b.horse} AND o.status='paid' ORDER BY
+      CASE WHEN o.id=${b.orderId??null}::uuid THEN 0 ELSE 1 END,
+      CASE WHEN o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL THEN COALESCE(o.paid_at,o.created_at) END ASC NULLS LAST,
+      o.paid_at DESC,o.id DESC LIMIT 100`;
      // Creator view: disclose contractual service fee, not internal platform costs.
      const [estimate]=await sql`SELECT COALESCE(sum(round(amount::numeric*75/100)),0)::text AS horse_all,COALESCE(sum(round(amount::numeric*75/100)) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS horse_month,COALESCE(sum(amount),0)::text AS gross_all,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS gross_month FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
      const period=(gross,horse)=>{const g=Number(gross),h=Number(horse);return {gross:g,horse:h,serviceFee:g-h};};
