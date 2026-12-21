@@ -1,4 +1,4 @@
-import { homeQueue } from './home-feed.mjs';
+import { homeQueue,horseMedia } from './home-feed.mjs';
 import { createAuthClient } from '@neondatabase/auth';
 import { put as putVideo } from '@vercel/blob/client';
 const PHONE_VIDEO_MAX=100000000;
@@ -485,7 +485,12 @@ const pendingLikes=new Set();
 const postPhoto=value=>typeof value==='string'&&value.length<=350000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)?value:'';
 async function getPosts(body,compact=false,startupToken,pin=body?.id){const a=window.umapiAccount;const data=await accountRequest('/api/posts'+(compact?'?compact=1&home=1':''),body,startupToken);if(!Array.isArray(data.posts))throw Error('posts');if(body?.action==='create'&&data.createdId!==body.id)throw Error('保存確認');if(body?.action==='edit'&&data.editedId!==body.id)throw Error('編集保存確認');if(window.umapiAccount===a){a.daily=Array.isArray(data.daily)?data.daily:[];a.videoEnabled=data.videoEnabled===true;a.managerHorses=Array.isArray(data.managerHorses)?data.managerHorses.filter(h=>Object.hasOwn(horseNames,h)):[];a.platformOwner=data.platformOwner===true;}
  if(!compact)return data.posts;
- const queue=homeQueue(data,pin),cards=queue.take(a.seenPosts);
+ const history=homeHistory(a);
+ const queue=homeQueue(data,pin,history),cards=queue.take(a.seenPosts);
+ queue.turn=history.turn;
+ queue.candidates=data.posts.map(p=>p.id);
+ // If there is only one cover, alternate it with clearly marked archive photos.
+ queue.intro=!horseMedia(cards[0])||(!history.intro&&history.leads[0]===cards[0]?.id);
  homeQueues.set(cards,queue);
  return cards;
 }
@@ -796,7 +801,7 @@ async function loadFeedPhotos(a,posts,startupToken,subset=posts){
   if(Number(p.photo_count)===1&&last&&(posts!==a.posts||batches.length>1)&&last.length<3&&last.every(x=>Number(x.photo_count)===1))last.push(p);else batches.push([p]);
  }
  const current=()=>window.umapiAccount===a&&isCurrentFeed(a,posts);
- function failed(p){p.photoError=true;for(const el of document.querySelectorAll('[data-feed-photo]'))if(el.dataset.feedPhoto===p.id)el.textContent='写真を取得できませんでした。更新してください。';}
+ function failed(p){p.photoError=true;if(posts===a.posts&&p===posts[0])showBackup(document.getElementById('app'));for(const el of document.querySelectorAll('[data-feed-photo]'))if(el.dataset.feedPhoto===p.id)el.textContent='写真を取得できませんでした。更新してください。';}
  function apply(p,row){
   if(!row||!postPhoto(row.photo))throw Error('photos');
   const photo=postPhoto(row.photo),extra=Array.isArray(row.extra_photos)?row.extra_photos.slice(0,3).map(postPhoto).filter(Boolean):[];
@@ -928,13 +933,62 @@ function postCards(posts,horse=''){
  return h;
 }
 const homeQueues=new WeakMap(),feedStartup=new WeakMap();
+// Remember only the candidate IDs and recent covers for this member in this tab.
+// Re-rendering (profile, likes, navigation) must not advance the rotation.
+function homeHistory(a){
+ if(a.homeHistory)return a.homeHistory;
+ let saved;
+ try{saved=JSON.parse(sessionStorage.getItem('umapi:covers:'+a.user.id));}catch{}
+ return a.homeHistory={
+  leads:Array.isArray(saved?.leads)?saved.leads.slice(0,36):[],
+  candidates:Array.isArray(saved?.candidates)?saved.candidates.slice(0,36):[],
+  turn:Number.isSafeInteger(saved?.turn)&&saved.turn>=0?saved.turn:0,
+  intro:saved?.intro===true
+ };
+}
+function rememberHome(a,posts){
+ const q=homeQueues.get(posts);
+ if(!q||q.recorded)return;
+ q.recorded=true;
+ const old=homeHistory(a),id=posts[0]?.id;
+ const leads=id?[id,...old.leads.filter(x=>x!==id)].slice(0,36):[];
+ a.homeHistory={leads,candidates:q.candidates,turn:old.turn+1,intro:q.intro};
+ try{sessionStorage.setItem('umapi:covers:'+a.user.id,JSON.stringify(a.homeHistory));}catch{}
+}
+const galleryKeys=['ps1','pd1','pm1','ps2','pd2','pm2','ps3'];
+function galleryPhoto(turn){
+ const key=galleryKeys[turn%galleryKeys.length];
+ const item=S.posts.find(p=>p.id===key&&!p.live&&!p.locked);
+ const horse=item&&horseNames[item.h]?item.h:'solaris';
+ const src=item&&MEDIA[item.img]||MEDIA.solaris1;
+ return '<button type="button" data-home-intro data-act="horse" data-arg="'+horse+'" style="display:block;position:relative;width:100%;margin:12px 0;border-radius:14px;overflow:hidden;background:#eff4ed"><img fetchpriority="high" decoding="async" src="'+postEscape(src)+'" alt="'+horseNames[horse]+'の紹介写真" style="display:block;width:100%;height:clamp(190px,34dvh,340px);object-fit:cover"><span style="position:absolute;left:12px;bottom:12px;padding:6px 12px;background:#132a21cc;border-radius:16px;color:white;font-size:13px;font-weight:700">'+horseNames[horse]+' ・ 紹介写真</span></button>';
+}
+window.umapiHomeGallery=function(){
+ const a=window.umapiAccount,q=homeQueues.get(a.posts);
+ const turn=q?.turn||0;
+ const offset=turn%galleryKeys.length;
+ const keys=galleryKeys.slice(offset).concat(galleryKeys.slice(0,offset));
+ if(q?.intro)keys.shift();
+ const order=[keys[0],keys[1],'pd3',keys[2],keys[3],'pm3',keys[4],keys[5],'pd4',keys[6]];
+ const photos=order.filter(Boolean).map(id=>S.posts.find(p=>p.id===id&&!p.live&&!p.locked)).filter(Boolean);
+ const end=q?'<div style="padding:20px 0;text-align:center"><button type="button" data-home-end class="btn soft sm">おすすめを更新</button><p class="mute" style="font-size:12px;margin-top:8px">ここで上に引いても更新できます</p></div>':'';
+ return photos.map(post).join('')+end;
+};
 const photoRequests=new WeakSet();
 let disposeFeed=null;
+function showBackup(root){
+ const a=window.umapiAccount,q=homeQueues.get(a?.posts);
+ const first=root?.querySelector('[data-home-post]');
+ if(!first||!q||root.querySelector('[data-home-intro]'))return;
+ q.intro=true;
+ first.insertAdjacentHTML('beforebegin',galleryPhoto(q.turn));
+}
 function mountHomeFeed(root,registerVideos){
  disposeFeed?.();disposeFeed=null;
  const a=window.umapiAccount,posts=a?.posts,queue=homeQueues.get(posts);
  const tail=root.querySelector('[data-feed-tail]');
  if(!queue||!tail)return;
+ rememberHome(a,posts);
  const button=tail.querySelector('button'),message=tail.querySelector('[role=status]');
  let disposed=false,loading=false,failed=false;
  const live=()=>!disposed&&tail.isConnected&&a===window.umapiAccount&&a.posts===posts;
@@ -962,7 +1016,7 @@ function mountHomeFeed(root,registerVideos){
   marker?.unobserve(tail);
   button.hidden=loading||!queue.more;button.style.display=button.hidden?'none':'';
   button.textContent=failed?'もう一度読み込む':'続きを見る';
-  message.textContent=failed?'続きを読み込めませんでした。':loading?'次の投稿を読み込み中…':queue.more?'':'投稿はここまでです';
+  message.textContent=failed?'続きを読み込めませんでした。':loading?'次の投稿を読み込み中…':'';
   if(!loading&&!failed&&queue.more)marker?.observe(tail);
  }
  async function append(){
@@ -989,34 +1043,63 @@ function mountHomeFeed(root,registerVideos){
   }catch{failed=true;}
   finally{loading=false;if(live())paint();}
  }
+ // Also handle fast swipes where IntersectionObserver never observes the sentinel.
+ let raf=0;
+ const scroll=()=>{
+  if(raf||failed||loading||!queue.more)return;
+  raf=requestAnimationFrame(()=>{
+   raf=0;
+   if(live()&&!failed&&tail.getBoundingClientRect().top<root.getBoundingClientRect().bottom+580)void append();
+  });
+ };
+ function mediaFailed(e){
+  if(!live()||!e.target.matches('video[data-home-video],[data-home-post] img'))return;
+  if(e.target.closest('[data-home-post]')===root.querySelector('[data-home-post]'))showBackup(root);
+ }
+ root.addEventListener('error',mediaFailed,true);
+ root.addEventListener('scroll',scroll,{passive:true});
  const visible=()=>{if(!document.hidden&&live())paint();};
  document.addEventListener('visibilitychange',visible);
  // A deliberate pull at the very top requests the latest recommendations.
  const refresh=root.querySelector('#umapi-refresh-posts');
+ const end=root.querySelector('[data-home-end]');
+ if(end)end.onclick=()=>queue.more?append():refreshHome();
+ const atEnd=()=>!queue.more&&root.scrollHeight-root.scrollTop-root.clientHeight<14;
  const original=refresh.textContent;
+ function homeAgain(e){
+  if(!live()||!e.target.closest?.('#tabbar [data-act="tab"][data-arg="home"].on'))return;
+  e.preventDefault();e.stopPropagation();
+  void refreshHome();
+ }
+ document.addEventListener('click',homeAgain,true);
  let start=null,armed=false,refreshing=false;
  function cancelPull(){
   start=null;armed=false;
-  if(!refreshing)refresh.textContent=original;
+  if(!refreshing){
+   refresh.textContent=original;
+   if(end)end.textContent='おすすめを更新';
+  }
  }
  function beginPull(e){
-  if(refreshing||postBusy||root.scrollTop>0||e.touches.length!==1||e.target.closest('button,video,input,textarea,dialog'))return;
-  start={x:e.touches[0].clientX,y:e.touches[0].clientY};
+  cancelPull();
+  if(refreshing||postBusy||(root.scrollTop>3&&!atEnd())||e.touches.length!==1||e.target.closest('input,textarea,dialog'))return;
+  start={x:e.touches[0].clientX,y:e.touches[0].clientY,bottom:atEnd()&&root.scrollTop>3};
  }
  function movePull(e){
   if(!start)return;
-  if(e.touches.length!==1||root.scrollTop>0)return cancelPull();
-  const dx=Math.abs(e.touches[0].clientX-start.x),dy=e.touches[0].clientY-start.y;
-  if(dy<0||dx>Math.max(14,dy))return cancelPull();
-  armed=dy>=84;
-  refresh.textContent=armed?'離して更新':dy>15?'↓ 引いて更新':original;
+  if(e.touches.length!==1||(start.bottom?!atEnd():root.scrollTop>3))return cancelPull();
+  const dx=Math.abs(e.touches[0].clientX-start.x),dy=(e.touches[0].clientY-start.y)*(start.bottom?-1:1);
+  if(dy< -6||dx>Math.max(14,dy))return cancelPull();
+  armed=dy>=54;
+  if(start.bottom&&end)end.textContent=armed?'離して更新':'↑ 引いて更新';
+  else refresh.textContent=armed?'離して更新':dy>15?'↓ 引いて更新':original;
  }
  async function endPull(){
-  const update=armed&&live()&&root.scrollTop<=0;
+  const update=armed&&live()&&(start?.bottom?atEnd():root.scrollTop<=3);
   cancelPull();
   if(!update)return;
   refreshing=true;refresh.textContent='更新中…';
-  try{await refreshPosts();}finally{refreshing=false;if(live())cancelPull();}
+  try{await refreshHome();}finally{refreshing=false;if(live())cancelPull();}
  }
  const gestures={touchstart:beginPull,touchmove:movePull,touchend:endPull,touchcancel:cancelPull};
  for(const [event,handler] of Object.entries(gestures))root.addEventListener(event,handler,{passive:true});
@@ -1025,7 +1108,12 @@ function mountHomeFeed(root,registerVideos){
  disposeFeed=()=>{
   disposed=true;marker?.disconnect();photos?.disconnect();
   document.removeEventListener('visibilitychange',visible);
+  if(raf)cancelAnimationFrame(raf);
+  root.removeEventListener('scroll',scroll);
+  root.removeEventListener('error',mediaFailed,true);
+  if(end)end.onclick=null;
   button.onclick=null;
+  document.removeEventListener('click',homeAgain,true);
   for(const [event,handler] of Object.entries(gestures))root.removeEventListener(event,handler);
  };
 }
@@ -1034,16 +1122,30 @@ window.umapiFanFeed=function(horse=''){
  horse=Object.hasOwn(horseNames,horse)?horse:'';
  const entry=horse?a.horseFeeds?.[horse]:null,posts=horse?entry?.posts:a.posts,error=horse?entry?.error:a.postsError;
  let h='<section class="sec" '+(horse?'data-horse-feed="'+horse+'"':'')+' style="padding-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">'+(horse?horseNames[horse]+'のファン投稿':'みんなの投稿')+'</h3><button type="button" class="btn primary sm" id="umapi-compose-fan" data-horse="'+horse+'">＋ 投稿する</button></div>';
+ if(!horse&&a.state==='loading')return h+galleryPhoto(0)+'</section>';
  if(a.state==='loading')return h+'<p class="mute">読み込み中…</p></section>';
  if(a.state!=='member')return h+'<p class="mute">ログインするとファンの投稿を閲覧できます。</p></section>';
  if(!horse&&a.managerHorses?.length)h+='<button type="button" class="btn primary block" data-quick-manager-post style="width:100%;margin:0 0 10px;padding:12px;font-weight:700">＋ 馬の日常を投稿する</button>';
  h+='<button type="button" class="btn soft sm" id="umapi-refresh-posts" data-horse="'+horse+'" '+(!Array.isArray(posts)&&!error?'disabled':'')+'>更新</button>';
+ if(!horse&&(!Array.isArray(posts)||homeQueues.get(posts)?.intro))h+=galleryPhoto(homeQueues.get(posts)?.turn||0);
  if(!Array.isArray(posts))return h+(error?'<p class="mute" role="status">投稿を取得できませんでした。更新してください。</p>':'<p class="mute" role="status">最新の投稿を読み込み中…</p>')+'</section>';
- if(!posts.length)h+='<p class="mute" style="margin-top:10px">'+(horse?'まだこの馬のファン投稿はありません。最初の投稿をしてみよう！':'まだ投稿がありません。馬の話や日常を自由に投稿しよう！')+'</p>';
+ if(!posts.length&&horse)h+='<p class="mute" style="margin-top:10px">まだこの馬のファン投稿はありません。最初の投稿をしてみよう！</p>';
  h+=postCards(posts,horse);
- if(!horse&&posts.length)h+='<div data-feed-tail style="display:grid;justify-items:center;gap:6px;padding:14px 0"><span class="mute" role="status"></span><button type="button" class="btn soft sm" hidden>続きを見る</button></div>';
+ if(!horse)h+='<div data-feed-tail style="display:grid;justify-items:center;gap:6px;padding:14px 0"><span class="mute" role="status"></span><button type="button" class="btn soft sm" hidden>続きを見る</button></div>';
  return h+'</section>';
 };
+async function refreshHome(){
+ const a=window.umapiAccount;
+ if(a?.state!=='member'||postBusy)return;
+ const root=document.getElementById('app');
+ if(!root?.querySelector('.oshi-strip'))return;
+ const button=root.querySelector('#umapi-refresh-posts');
+ if(button&&!pendingLikes.size){button.disabled=true;button.textContent='更新中…';}
+ if(await refreshPosts()&&window.umapiAccount===a&&root.querySelector('.oshi-strip')){
+  root.scrollTop=0;
+  if(typeof toast==='function')toast('おすすめを更新しました');
+ }
+}
 async function refreshPosts(body){
  if(postBusy||pendingLikes.size){if(typeof toast==='function')toast('いいね・投稿を保存中です。少し待ってからお試しください。');return false;}
  const a=window.umapiAccount;if(a.state!=='member')return false;
@@ -1606,7 +1708,7 @@ document.addEventListener('click',async e=>{
  const compose=e.target.closest?.('#umapi-compose-fan'),refresh=e.target.closest?.('#umapi-refresh-posts, [data-daily-refresh]');
  if(e.target.closest?.('[data-quick-manager-post]'))openQuickManagerPost();
  else if(compose)openPostPicker(compose.dataset.horse||'');
- else if(refresh){const horse=refresh.dataset.horse,a=window.umapiAccount;if(horse&&a?.state==='member'){if(postBusy||pendingLikes.size)return;if(a.horseFeeds)delete a.horseFeeds[horse];if(typeof render==='function')render();}else await refreshPosts();}
+ else if(refresh){const horse=refresh.dataset.horse,a=window.umapiAccount;if(horse&&a?.state==='member'){if(postBusy||pendingLikes.size)return;if(a.horseFeeds)delete a.horseFeeds[horse];if(typeof render==='function')render();}else if(refresh.id==='umapi-refresh-posts')await refreshHome();else await refreshPosts();}
  else{const b=e.target.closest?.('[data-fan-post]');if(!b||postBusy)return;const action=b.dataset.fanPost;const a=window.umapiAccount;if(a?.state==='guest'){location.href='/account';return;}const p=b.closest('#umapi-reel-feed, #umapi-story-player')?managerMediaRows(a).find(x=>x.id===b.dataset.postId):findReactionPost(a,b.dataset.postId);if(!p)return;if(action==='edit')return;if(action==='comments'){if(b.closest('#umapi-reel-feed'))activeReels?.pauseForDialog();b.closest('#umapi-story-player')?.querySelector('video')?.pause();await openFanComments(p.id);return;}if(action==='like'){await toggleFanLike(a,p);return;}if(action==='repost'){const active=!p.reposted;if(action==='repost'&&active&&!confirm('この投稿をタイムラインで再投稿しますか？'))return;await refreshPosts({action,id:p.id,active});return;}if(!['delete','report'].includes(action))return;if(!confirm(action==='delete'?'この投稿を削除しますか？':'この投稿を通報して非表示にしますか？'))return;const ok=await refreshPosts({action,id:b.dataset.postId});if(ok&&typeof toast==='function')toast(action==='delete'?'削除しました':'通報を受け付けました');}
 });
 

@@ -1,3 +1,4 @@
+export const horseMedia=p=>!!p&&(p.has_photo||p.has_video)&&[p.managed_horse,p.horse_id,...(p.horse_ids||[])].some(h=>['solaris','dorado','meisa'].includes(h));
 // Rank only new cards. Already displayed posts keep their positions.
 export function rankHome(posts, interests=[], seen=new Set(), pin, now=Date.now(), random=Math.random, limit=8, previous=[]){
  const prefs=new Map(interests.map(row=>[row.horse_id,row]));
@@ -29,7 +30,10 @@ export function rankHome(posts, interests=[], seen=new Set(), pin, now=Date.now(
 }
 
 // The server cursor follows chronological order, independent of personalized display order.
-export function homeQueue(first,pin){
+export function homeQueue(first,pin,history={}){
+ let initial=true;
+ const previous=new Set(history.candidates||[]);
+ const recent=history.leads||[];
  const known=new Set();
  const prefs=first.interests||[];
  let pending=null,remaining=[],next=null,last=[];
@@ -53,7 +57,25 @@ export function homeQueue(first,pin){
    return pending;
   },
   take(seen){
-   const cards=rankHome(remaining,prefs,seen,pin,Date.now(),Math.random,4,last);
+   // Rank inside the eligible group so a text post cannot take the cover slot.
+   let pool=remaining.filter(horseMedia);
+   if(initial&&pool.length){
+    const fresh=previous.size?pool.filter(p=>!previous.has(p.id)):[];
+    if(fresh.length)pool=fresh;
+    const unseen=pool.filter(p=>!recent.includes(p.id));
+    if(unseen.length)pool=unseen;
+    else if(pool.length>1){
+     const oldest=Math.max(...pool.map(p=>recent.indexOf(p.id)));
+     pool=pool.filter(p=>recent.indexOf(p.id)===oldest);
+    }
+   }
+   const lead=rankHome(pool,prefs,seen,pin,Date.now(),Math.random,1,last)[0];
+   const cards=rankHome(remaining,prefs,seen,lead?.id||pin,Date.now(),Math.random,4,last);
+   if(initial&&pin&&lead&&lead.id!==pin){
+    const saved=remaining.find(p=>p.id===pin);
+    if(saved)cards.splice(1,cards.length-1,saved,...cards.slice(1).filter(p=>p!==saved).slice(0,2));
+   }
+   initial=false;
    pin=undefined;
    const picked=new Set(cards.map(p=>p.id));
    remaining=remaining.filter(p=>!picked.has(p.id));

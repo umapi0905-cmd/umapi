@@ -91,7 +91,7 @@ function monitorViews(original){
  replaceOnce('</style>','\n/* Monitor: hide presentation controls and simulated status bar. */\n.panel,.statusbar{display:none!important}body{grid-template-columns:1fr!important}\n</style>');
  editView('viewHome','viewReels',(r,c)=>{
   r('data-act="story" data-arg="${h.id}"','data-act="${live?\'story\':\'horse\'}" data-arg="${h.id}"');
-  c('  ${window.umapiFanFeed?.()','  <div class="empty">','  ${window.umapiFanFeed?.() || \'\'}\n  <div class="sec"><h3>馬の紹介写真・動画</h3><p class="mute" style="font-size:12px">過去の紹介素材です。馬のページでもご覧いただけます。</p></div>\n  ${S.horses.map(h=>S.posts.find(p=>p.h===h.id&&!p.locked&&!p.live)).filter(Boolean).map(post).join(\'\')}\n');
+  c('  ${window.umapiFanFeed?.()','  <div class="empty">','  ${window.umapiFanFeed?.() || \'\'}\n  <div class="sec"><h3>馬の紹介写真・動画</h3><p class="mute" style="font-size:12px">過去の写真や動画も楽しもう。</p></div>\n  ${window.umapiHomeGallery?.() ?? S.horses.map(h=>S.posts.find(p=>p.h===h.id&&!p.locked&&!p.live)).filter(Boolean).map(post).join(\'\')}\n');
   r('今日の投稿はここまで。<br>推し馬を増やすと、タイムラインが賑やかになります。','気になる馬を見つけたら、プロフィールを見てみよう。');
  });
  editView('viewDiscover','viewCommunity',(r,c)=>{

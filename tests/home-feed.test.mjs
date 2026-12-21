@@ -60,3 +60,18 @@ test('retry a failed page without changing the cursor or discarding pending card
  assert.deepEqual(q.take().map(p=>p.id).sort(),['a','b']);
  assert(!q.more);
 });
+
+test('lead with tagged media even when a favorite text post or an untagged photo ranks high',async()=>{
+ const {homeQueue}=await import('../home-feed.mjs');
+ const posts=[make('text','solaris'),make('untagged',null,{has_photo:true}),make('video','meisa',{has_video:true})];
+ assert.deepEqual(homeQueue({posts,interests:prefs},'text').take().slice(0,2).map(p=>p.id),['video','text']);
+});
+test('rotate covers, prioritize arrivals and never invent a post',async()=>{
+ const {homeQueue}=await import('../home-feed.mjs');
+ const posts=['a','b','c'].map(id=>make(id,'dorado',{has_photo:true}));
+ const first=history=>homeQueue({posts},undefined,history).take()[0].id;
+ assert.equal(first({leads:['b','a'],candidates:['a','b','c']}),'c');
+ assert.equal(first({leads:['a','c','b'],candidates:['a','b','c']}),'b');
+ assert.equal(first({leads:['a'],candidates:['a','c']}),'b');
+ assert.equal(homeQueue({posts:[]}).take().length,0);
+});
