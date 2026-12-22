@@ -2,7 +2,14 @@ import { showGifts, giftDecorations, giftRows, forgetGiftRows, memorySummary } f
 import { openHorseGuide } from './horse-guide.mjs';
 import { giftEstimate, usagePanel } from './support-purpose.mjs';
 import { homeQueue,horseMedia,reuseHomePhotos } from './home-feed.mjs';
-import { createAuthClient } from '@neondatabase/auth';
+// The complete SDK is needed for account actions and the session fallback.
+async function accountClient(){
+ if(!client){
+  const {createAuthClient}=await import('@neondatabase/auth');
+  client??=createAuthClient(authBase);
+ }
+ return client;
+}
 import { createMemberDM } from './member-dm.mjs';
 import { put as putVideo } from '@vercel/blob/client';
 const PHONE_VIDEO_MAX=100000000;
@@ -10,12 +17,13 @@ const phoneVideoType=file=>['video/mp4','video/quicktime'].includes(file?.type)?
 const isPhoneVideoResponse=response=>['video/mp4','video/quicktime'].includes((response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase());
 window.umapiAccount={state:'loading'};
 let client, authBase, saving=false, tokenPending=null;
+const isAccountToken=t=>typeof t==='string'&&/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(t);
 async function obtainAccountToken(verified=false){
- if(!verified){const session=await client.getSession();if(session.error||!session.data?.user?.emailVerified)throw Error('F01');}
+ if(!verified){const session=await (await accountClient()).getSession();if(session.error||!session.data?.user?.emailVerified)throw Error('F01');}
  const reply=await fetch(authBase.replace(/\/$/,'')+'/token',{credentials:'include',cache:'no-store'});
  if(!reply.ok)throw Error('F02');
  const token=(await reply.json()).token;
- if(typeof token!=='string'||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token))throw Error('F03');
+ if(!isAccountToken(token))throw Error('F03');
  return token;
 }
 function requestToken(){
@@ -25,7 +33,7 @@ function requestToken(){
 async function accountRequest(path,body,startupToken){
  const token=await (startupToken||requestToken());
  const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
- if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';const error=Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));error.apiCode=typeof info.error==='string'?info.error:'';throw error;}
+ if(!response.ok){const info=await response.json().catch(()=>({}));const stage=['database','session','table','write','read','header','identity'].includes(info.stage)?info.stage:'';const code=typeof info.code==='string'&&/^[A-Z0-9]{5}$/.test(info.code)?info.code:'';const error=Error('F'+response.status+(stage?' / '+stage:'')+(code?' / '+code:''));error.status=response.status;error.apiCode=typeof info.error==='string'?info.error:'';throw error;}
  return response.json();
 }
 // First-party, best-effort daily measurement. No IP, device fingerprint or message contents.
@@ -585,23 +593,31 @@ window.umapiToggleFavorite=async function(horseId){
 };
 async function syncAccount(){
   try{
-    const config=window.umapiConfigRequest;
-    delete window.umapiConfigRequest;
-    const response=await config||await fetch('/api/auth-config',{cache:'no-store'});
-    if(!response.ok) throw new Error('config');
-    const {authUrl}=await response.json();
+    const pending=window.umapiOpening;
+    delete window.umapiOpening;
+    const opening=await pending;
+    const {authUrl,data,jwt}=opening||await window.umapiStartSession();
+    if(!authUrl)throw Error('config');
+    if(authBase!==authUrl)client=null;
     authBase=authUrl;
-    const auth=client=createAuthClient(authUrl);
-    const result=await auth.getSession();
-    if(result.error) throw new Error('session');
+    const result=data===undefined?await (await accountClient()).getSession():{data};
+    if(result.error)throw Error('session');
     const user=result.data?.user;
-    const startupToken=user?.emailVerified?obtainAccountToken(true):null;
+    let startupToken=user?.emailVerified?(isAccountToken(jwt)?Promise.resolve(jwt):obtainAccountToken(true)):null;
     let videoUntil=0,initialFeed,showGuide=false;
     const params=new URL(location.href).searchParams;
     let directLink=params.has('reel')||params.has('support_order');
     try{directLink||=!!sessionStorage.getItem('umapiSharedReel');}catch{}
     if(user?.emailVerified){
-      const legal=await accountRequest('/api/posts',{action:'legalStatus',bootstrap:true,includeHome:true},startupToken);
+      const {leads,candidates}=homeHistory({user});
+      const body={action:'legalStatus',bootstrap:true,includeHome:true,cover:{leads,candidates}};
+      let legal;
+      try{legal=await accountRequest('/api/posts',body,startupToken);}
+      catch(e){
+        if(!isAccountToken(jwt)||e.status!==401)throw e;
+        startupToken=obtainAccountToken(true);
+        legal=await accountRequest('/api/posts',body,startupToken);
+      }
       if(typeof legal.accepted!=='boolean')throw Error('legal_status');
       if(legal.invited===false||!legal.accepted){location.replace('/account');return;}
       videoUntil=legal.videoUntil;showGuide=legal.showHorseGuide===true;
@@ -688,7 +704,7 @@ window.umapiEditProfile=async function(){
  dialog.addEventListener('close',()=>dialog.remove());
  form.onsubmit=async e=>{e.preventDefault();if(busy||processing)return;const name=q('name').value.trim(),bio=q('bio').value.trim();if(!name||name.length>80||bio.length>150){q('status').textContent='入力内容を確認してください。';return;}busy=true;controls();q('status').textContent='保存しています…';
  try{
- if(name!==a.user.name){const result=await client.updateUser({name});if(result.error)throw Error('name');a.user.name=name;}
+ if(name!==a.user.name){const result=await (await accountClient()).updateUser({name});if(result.error)throw Error('name');a.user.name=name;}
  a.profile=await profileRequest({bio,photo});a.profileError=false;dialog.close();if(typeof toast==='function')toast('プロフィールを保存しました');
  }catch{q('status').textContent='一部または全部を保存できませんでした。再試行してください。';}finally{busy=false;controls();if(typeof render==='function')render();}
  };
@@ -705,7 +721,7 @@ async function getPosts(body,compact=false,startupToken,pin=body?.id,initialFeed
  if(!compact)return data.posts;
  if(!body&&!initialFeed)reuseHomePhotos(data.posts,a.posts);
  const history=homeHistory(a);
- const queue=homeQueue(data,pin,history),cards=queue.take(a.seenPosts);
+ const queue=homeQueue(data,initialFeed?.coverId||pin,history),cards=queue.take(a.seenPosts);
  queue.turn=history.turn;
  queue.candidates=data.posts.map(p=>p.id);
  // If there is only one cover, alternate it with clearly marked archive photos.
@@ -1022,7 +1038,7 @@ async function loadFeedPhotos(a,posts,startupToken,subset=posts){
   if(Number(p.photo_count)===1&&last&&(posts!==a.posts||last[0]!==posts[0])&&last.length<3&&last.every(x=>Number(x.photo_count)===1))last.push(p);else batches.push([p]);
  }
  const current=()=>window.umapiAccount===a&&isCurrentFeed(a,posts);
- function failed(p){p.photoError=true;if(posts===a.posts&&p===posts[0])showBackup(document.getElementById('app'));for(const el of document.querySelectorAll('[data-feed-photo]'))if(el.dataset.feedPhoto===p.id)el.textContent='写真を取得できませんでした。更新してください。';}
+ function failed(p){p.photoError=true;if(postPhoto(p.photo))return;if(posts===a.posts&&p===posts[0])showBackup(document.getElementById('app'));for(const el of document.querySelectorAll('[data-feed-photo]'))if(el.dataset.feedPhoto===p.id)el.textContent='写真を取得できませんでした。更新してください。';}
  function apply(p,row){
   if(!row||!postPhoto(row.photo))throw Error('photos');
   const photo=postPhoto(row.photo),extra=Array.isArray(row.extra_photos)?row.extra_photos.slice(0,3).map(postPhoto).filter(Boolean):[];
@@ -1194,7 +1210,7 @@ function postCards(posts,horse=''){
   if(!/^[0-9a-f-]{36}$/i.test(p.id))continue;
   const photo=postPhoto(p.photo);
   const when=new Date(p.created_at);
-  h+='<article '+(horse?'':'data-home-post="'+p.id+'" ')+'style="padding:14px 0;border-bottom:1px solid var(--line)"><p data-repost-label '+(p.reposted||p.repost_author?'':'hidden')+' style="color:#63716a;font-size:12px;margin:0 0 8px">'+repostLabel(p)+'</p><div class="row" style="justify-content:space-between"><div class="grow">'+memberName(p.author_id,p.author,p.mine)+managedPostLabel(p)+'<p class="mute" style="font-size:12px">'+(p.horse_ids||[p.horse_id]).filter(id=>Object.hasOwn(horseNames,id)).map(id=>'<button type="button" data-act="horse" data-arg="'+id+'" style="color:#286348;background:#eaf3ed;border:0;border-radius:12px;padding:4px 8px;margin-right:4px;font:inherit">#'+horseNames[id]+'</button>').join('')+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+(p.edited_at?' ・ 編集済み':'')+'</p></div>'+'<button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo&&Number(p.photo_count||1)<=postPhotos(p).length?photoGallery(p):p.has_photo?'<div data-feed-photo="'+p.id+'" role="status" style="min-height:90px;background:#f3f5f3;border-radius:12px;margin-top:10px;display:grid;place-items:center;font-size:12px;color:#63716a">'+(p.photoError?'写真を取得できませんでした。更新してください。':'写真を読み込み中…')+'</div>':'')+videoButton(p,!horse)+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
+  h+='<article '+(horse?'':'data-home-post="'+p.id+'" ')+'style="padding:14px 0;border-bottom:1px solid var(--line)"><p data-repost-label '+(p.reposted||p.repost_author?'':'hidden')+' style="color:#63716a;font-size:12px;margin:0 0 8px">'+repostLabel(p)+'</p><div class="row" style="justify-content:space-between"><div class="grow">'+memberName(p.author_id,p.author,p.mine)+managedPostLabel(p)+'<p class="mute" style="font-size:12px">'+(p.horse_ids||[p.horse_id]).filter(id=>Object.hasOwn(horseNames,id)).map(id=>'<button type="button" data-act="horse" data-arg="'+id+'" style="color:#286348;background:#eaf3ed;border:0;border-radius:12px;padding:4px 8px;margin-right:4px;font:inherit">#'+horseNames[id]+'</button>').join('')+((p.horse_ids||[p.horse_id]).some(id=>horseNames[id])?' ・ ':'')+postEscape(Number.isFinite(+when)?when.toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'')+(p.edited_at?' ・ 編集済み':'')+'</p></div>'+'<button type="button" class="btn soft sm" data-fan-post="'+(p.mine?'delete':'report')+'" data-post-id="'+p.id+'">'+(p.mine?'削除':'通報')+'</button></div>'+(photo?(Number(p.photo_count||1)<=postPhotos(p).length?photoGallery(p):'<div data-feed-photo="'+p.id+'">'+photoGallery(p)+'</div>'):p.has_photo?'<div data-feed-photo="'+p.id+'" role="status" style="min-height:90px;background:#f3f5f3;border-radius:12px;margin-top:10px;display:grid;place-items:center;font-size:12px;color:#63716a">'+(p.photoError?'写真を取得できませんでした。更新してください。':'写真を読み込み中…')+'</div>':'')+videoButton(p,!horse)+'<p style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">'+postEscape(p.body)+'</p><div style="display:flex;justify-content:space-around;margin-top:8px">'+reactionButton(p,'like',p.liked?'いいねを取り消す':'いいね',p.likes,p.liked)+reactionButton(p,'comments','コメント',p.comments)+reactionButton(p,'repost',p.reposted?'再投稿を取り消す':'再投稿',p.reposts,p.reposted)+'</div></article>';
  }
  return h;
 }
@@ -1205,9 +1221,10 @@ function homeHistory(a){
  if(a.homeHistory)return a.homeHistory;
  let saved;
  try{saved=JSON.parse(sessionStorage.getItem('umapi:covers:'+a.user.id));}catch{}
+ const clean=list=>Array.isArray(list)?list.slice(0,36).filter(x=>typeof x==='string'&&/^[0-9a-f-]{36}$/i.test(x)):[];
  return a.homeHistory={
-  leads:Array.isArray(saved?.leads)?saved.leads.slice(0,36):[],
-  candidates:Array.isArray(saved?.candidates)?saved.candidates.slice(0,36):[],
+  leads:clean(saved?.leads),
+  candidates:clean(saved?.candidates),
   turn:Number.isSafeInteger(saved?.turn)&&saved.turn>=0?saved.turn:0,
   intro:saved?.intro===true
  };
@@ -1234,7 +1251,7 @@ window.umapiHomeGallery=function(){
  const turn=q?.turn||0;
  const offset=turn%galleryKeys.length;
  const keys=galleryKeys.slice(offset).concat(galleryKeys.slice(0,offset));
- if(q?.intro)keys.shift();
+ if(q?.intro||(a.state==='member'&&!a.posts))keys.shift();
  const order=[keys[0],keys[1],'pd3',keys[2],keys[3],'pm3',keys[4],keys[5],'pd4',keys[6]];
  const photos=order.filter(Boolean).map(id=>S.posts.find(p=>p.id===id&&!p.live&&!p.locked)).filter(Boolean);
  const end=q?'<div style="padding:20px 0;text-align:center"><button type="button" data-home-end class="btn soft sm">おすすめを更新</button><p class="mute" style="font-size:12px;margin-top:8px">ここで上に引いても更新できます</p></div>':'';
@@ -1405,7 +1422,7 @@ window.umapiFanFeed=function(horse=''){
  horse=Object.hasOwn(horseNames,horse)?horse:'';
  const entry=horse?a.horseFeeds?.[horse]:null,posts=horse?entry?.posts:a.posts,error=horse?entry?.error:a.postsError;
  let h='<section class="sec" '+(horse?'data-horse-feed="'+horse+'"':'')+' style="padding-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">'+(horse?horseNames[horse]+'のファン投稿':'みんなの投稿')+'</h3><button type="button" class="btn primary sm" id="umapi-compose-fan" data-horse="'+horse+'">＋ 投稿する</button></div>';
- if(!horse&&a.state==='loading')return h+galleryPhoto(0)+'</section>';
+ if(!horse&&a.state==='loading')return window.umapiOpeningCover();
  if(a.state==='loading')return h+'<p class="mute">読み込み中…</p></section>';
  if(a.state!=='member')return h+'<p class="mute">ログインするとファンの投稿を閲覧できます。</p></section>';
  if(!horse&&a.managerHorses?.length)h+='<button type="button" class="btn primary block" data-quick-manager-post style="width:100%;margin:0 0 10px;padding:12px;font-weight:700">＋ 馬の日常を投稿する</button>';

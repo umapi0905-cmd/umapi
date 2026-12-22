@@ -3,6 +3,8 @@ const {normalizeEmail,monitorAccess}=require('../lib/monitor-access.cjs');
 const memberDM=require('../lib/member-dm.cjs');
 const purposes=require('../lib/support-purpose.cjs');
 let schemaReady=null;
+// Bump when changing the schema transaction (including the DM schema).
+const schemaVersion='posts-2026-12-22-v1';
 const VIDEO_MAX=100000000,VIDEO_BUDGET=600000000;
 const VIDEO_TYPES=['video/mp4','video/quicktime'];
 const validPoster=v=>typeof v==='string'&&v.length<=48000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
@@ -156,7 +158,32 @@ module.exports = async function(req,res){
   try{({payload}=await jwtVerify(match[1],jwks,{issuer:base.origin,requiredClaims:['sub','exp'],algorithms:['EdDSA','RS256','ES256']}));}catch(e){console.warn('posts JWT verification failed',e.code||'unknown');return res.status(401).json({error:'auth',stage:'session'});}
   }
   if(typeof payload.sub!=='string'||!payload.sub)return res.status(401).json({error:'auth'});
-  const rows=await sql`SELECT id::text AS id,email FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
+  const version='demo-2026-12-10-v2',action=req.method==='POST'?req.body?.action:null;
+  const bootstrap=action==='legalStatus'&&req.body.bootstrap===true;
+  const checkHome=bootstrap||action==='photos'||action==='videoPosters'||
+    (req.method==='GET'&&req.query?.home==='1'&&req.query?.compact==='1');
+  // A fresh identity and access snapshot per request, even on a warm worker.
+  // Only a completed schema migration is reusable between users.
+  let snapshot,rows;
+  if(process.env.VERCEL_GIT_COMMIT_REF==='demo'&&(checkHome||!schemaReady)){
+   try{
+    rows=await sql`SELECT u.id::text AS id,u.email,m.email AS invited_email,l.accepted_at,
+      p.user_id IS NOT NULL AS complete,p.horse_guide_pending,
+      EXISTS(SELECT 1 FROM public.umapi_demo_monitor_migrations WHERE name=${schemaVersion}) AS migrated
+     FROM neon_auth."user" u
+     LEFT JOIN public.umapi_demo_monitor_access m ON m.email=lower(trim(u.email)) AND m.active
+     LEFT JOIN public.umapi_demo_legal_acceptances l ON l.user_id=u.id::text AND l.version=${version}
+     LEFT JOIN public.umapi_demo_audience_profiles p ON p.user_id=u.id::text
+     WHERE u.id::text=${payload.sub} AND u."emailVerified"=true LIMIT 1`;
+    if(rows[0]?.migrated===true){
+     schemaReady??=Promise.resolve();
+     if(checkHome)snapshot=rows[0];
+    }
+   }catch(e){
+    if(!['42P01','42703'].includes(e.code))throw e; // New or older installation.
+   }
+  }
+  rows??=await sql`SELECT id::text AS id,email FROM neon_auth."user" WHERE id::text=${payload.sub} AND "emailVerified"=true LIMIT 1`;
   if(!rows.length) return res.status(401).json({error:'auth',stage:'identity'});
   const id=rows[0].id,managerHorses=assignedHorses(rows[0].email),platformOwner=isPlatformOwner(rows[0].email);
   const postVideo=target=>sql`SELECT p.video_path FROM public.umapi_demo_posts p WHERE p.id=${target} AND p.video_path<>'' AND (p.post_kind IN ('normal','reel_feed') OR p.user_id=${id} OR p.story_until>now() OR (p.reel_at IS NOT NULL AND p.video_path<>'')) AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
@@ -226,9 +253,9 @@ module.exports = async function(req,res){
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_comments_post_idx ON public.umapi_demo_post_comments(post_id,created_at)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_comment_reports (comment_id uuid NOT NULL REFERENCES public.umapi_demo_post_comments(id) ON DELETE CASCADE,user_id text NOT NULL,PRIMARY KEY(comment_id,user_id))`,
 sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES ('00000000-0000-4000-8000-000000000001','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000002','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000003','system:daily','solaris','',''),('00000000-0000-4000-8000-000000000004','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000005','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000006','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000007','system:daily','dorado','',''),('00000000-0000-4000-8000-000000000008','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000009','system:daily','meisa','',''),('00000000-0000-4000-8000-000000000010','system:daily','meisa','','') ON CONFLICT DO NOTHING`,
+  sql`INSERT INTO public.umapi_demo_monitor_migrations(name) VALUES(${schemaVersion}) ON CONFLICT DO NOTHING`
 ]).catch(e=>{schemaReady=null;throw e;});}await schemaReady;
   if(process.env.VERCEL_GIT_COMMIT_REF==='demo'){
-   const version='demo-2026-12-10-v2',action=req.method==='POST'?req.body?.action:null;
    if(action==='monitorRedeem'){
     const token=req.body.token,email=normalizeEmail(rows[0].email);
     if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token)||!email)return res.status(400).json({error:'invite_invalid'});
@@ -247,19 +274,16 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(inserted.length||await monitorAccess(sql,email))return res.status(200).json({joined:true});
     return res.status(403).json({error:'invite_unavailable'});
    }
-   const bootstrap=action==='legalStatus'&&req.body.bootstrap===true;
    const acceptance=()=>sql`SELECT l.accepted_at,p.user_id IS NOT NULL AS complete,p.horse_guide_pending
     FROM public.umapi_demo_legal_acceptances l
     LEFT JOIN public.umapi_demo_audience_profiles p ON ${bootstrap} AND p.user_id=l.user_id
     WHERE l.user_id=${id} AND l.version=${version}`;
    // Overlap independent permission reads. A legalAccept write still needs a fresh read afterwards.
-   const checkHome=bootstrap||action==='photos'||action==='videoPosters'||
-    (req.method==='GET'&&req.query?.home==='1'&&req.query?.compact==='1');
    const checkStream=streaming&&req.query.supportVideo===undefined&&uuid(req.query.video);
    const [invited,batch,checked]=await Promise.all([
-    monitorAccess(sql,rows[0].email),
+    snapshot?.invited_email===normalizeEmail(rows[0].email)||monitorAccess(sql,rows[0].email),
     checkStream?sql.transaction([acceptance(),postVideo(req.query.video)]):null,
-    checkHome&&!checkStream?acceptance():null
+    checkHome&&!checkStream?(snapshot?(snapshot.accepted_at?[snapshot]:[]):acceptance()):null
    ]);
    if(batch)streamRows=batch[1];
    if(!invited){
@@ -278,6 +302,10 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(complete&&req.body.includeHome===true){
      try{status.feed=await readFeed({compact:true,home:true});}
      catch{console.warn('initial home unavailable');} // Client can retry the ordinary GET.
+     if(status.feed&&req.body.cover){
+      try{await includeCover(status.feed,req.body.cover);}
+      catch{console.warn('initial cover unavailable');} // Keep the compact page usable.
+     }
     }
     return res.status(200).json(status);
    }
@@ -1079,6 +1107,21 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
   if(createdId){const saved=await sql`SELECT id FROM public.umapi_demo_posts WHERE id=${createdId} AND user_id=${id}`;if(!saved.length)return res.status(503).json({error:'unavailable',stage:'read'});}
   return res.status(200).json({...page,createdId,editedId});
 
+  async function includeCover(feed,history){
+   // History only influences order. Never fetch a client-supplied photo ID.
+   const clean=list=>Array.isArray(list)?list.slice(0,36).filter(uuid):[];
+   const {homeQueue,horseMedia}=await import('../home-feed.mjs');
+   const [lead]=homeQueue(feed,undefined,{leads:clean(history.leads),candidates:clean(history.candidates)}).take(new Set());
+   if(!horseMedia(lead))return;
+   feed.coverId=lead.id;
+   if(!lead.has_photo)return;
+   const [row]=await sql`SELECT p.photo FROM public.umapi_demo_posts p
+     JOIN neon_auth."user" u ON u.id::text=p.user_id
+     WHERE p.id=${lead.id} AND p.post_kind IN ('normal','reel_feed') AND p.user_id<>'system:daily'
+     AND p.photo<>'' AND octet_length(p.photo)<=350000
+     AND NOT EXISTS(SELECT 1 FROM public.umapi_demo_post_reports r WHERE r.post_id=p.id AND r.user_id=${id})`;
+   if(row)lead.photo=row.photo;
+  }
   async function readFeed({compact,home,horse=null,beforeTime=null,beforeId=null}){
   const postsQuery=sql`SELECT p.id::text AS id,p.activity_report,p.horse_id,COALESCE(p.horse_ids,CASE WHEN p.horse_id IS NULL THEN ARRAY[]::text[] ELSE ARRAY[p.horse_id] END) AS horse_ids,p.body,CASE WHEN ${compact} THEN '' ELSE p.photo END AS photo,(p.photo<>'') AS has_photo,p.managed_horse,(p.video_path<>'') AS has_video,((CASE WHEN p.photo<>'' THEN 1 ELSE 0 END)+cardinality(p.extra_photos))::int AS photo_count,p.created_at,p.edited_at,p.user_id AS author_id,(p.user_id=${id}) AS mine,COALESCE(u.name,'うまぴユーザー') AS author,
   (SELECT count(*)::int FROM public.umapi_demo_post_reactions r WHERE r.post_id=p.id AND r.kind='like') AS likes,

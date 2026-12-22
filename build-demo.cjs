@@ -91,7 +91,10 @@ function monitorViews(original){
  replaceOnce('</style>','\n/* Monitor: hide presentation controls and simulated status bar. */\n.panel,.statusbar{display:none!important}body{grid-template-columns:1fr!important}\n</style>');
  editView('viewHome','viewReels',(r,c)=>{
   r('data-act="story" data-arg="${h.id}"','data-act="${live?\'story\':\'horse\'}" data-arg="${h.id}"');
-  c('  ${window.umapiFanFeed?.()','  <div class="empty">','  ${window.umapiFanFeed?.() || \'\'}\n  <div class="sec"><h3>馬の紹介写真・動画</h3><p class="mute" style="font-size:12px">過去の写真や動画も楽しもう。</p></div>\n  ${window.umapiHomeGallery?.() ?? S.horses.map(h=>S.posts.find(p=>p.h===h.id&&!p.locked&&!p.live)).filter(Boolean).map(post).join(\'\')}\n');
+  c('  ${window.umapiFanFeed?.()','  <div class="empty">',`  \${window.umapiFanFeed?.() || window.umapiOpeningCover()}
+  \${!window.umapiAccount || window.umapiAccount.state==='loading' ? '' :
+   '<div class="sec"><h3>馬の紹介写真・動画</h3><p class="mute" style="font-size:12px">過去の写真や動画も楽しもう。</p></div>'+window.umapiHomeGallery()}
+`);
   r('今日の投稿はここまで。<br>推し馬を増やすと、タイムラインが賑やかになります。','気になる馬を見つけたら、プロフィールを見てみよう。');
  });
  editView('viewDiscover','viewCommunity',(r,c)=>{
@@ -115,15 +118,56 @@ function monitorViews(original){
  return original;
 }
 original=monitorViews(original);
+// Keep the public cover in one slot until the account and posts are ready.
+replaceOnce('background:url(${MEDIA[h.photo]}) center/cover',
+ 'background:url(${size<=64 && ["solaris1","dorado1","meisa1"].includes(h.photo)?"/media/gift-previews/"+h.id+"_1.webp":MEDIA[h.photo]}) center/cover');
+replaceOnce('render(); fit();',`window.umapiOpeningCover=()=>'<section class="sec" data-opening-cover><div class="row" style="justify-content:space-between;margin-bottom:10px;min-height:34px"><h3 style="margin:0">みんなの投稿</h3><span class="mute" role="status" style="font-size:12px">読み込み中…</span></div><button type="button" data-act="horse" data-arg="solaris" style="display:block;position:relative;width:100%;margin:12px 0;border-radius:14px;overflow:hidden"><img src="/media/gift-previews/solaris_2.webp" fetchpriority="high" alt="ソラリスの紹介写真" style="display:block;width:100%;height:clamp(190px,34dvh,340px);object-fit:cover"><span style="position:absolute;left:12px;bottom:12px;padding:6px 12px;background:#193c30dd;border-radius:16px;color:#fff;font-size:12px">ソラリス・紹介写真</span></button></section>';
+render(); fit();`);
 
+// Only the public URL already exposed by /api/auth-config. Never inline credentials.
+let publicAuth=null;
+try{
+ const url=new URL(process.env.NEON_AUTH_URL);
+ if(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash)publicAuth=url.href;
+}catch{}
+
+// Preload static helpers with the entry, but defer the much larger account SDK.
+const {metafile}=require('esbuild').buildSync({
+ entryPoints:['app-account.mjs'],outdir:'public',entryNames:'[name].bundle',chunkNames:'chunks/[name]-[hash]',
+ bundle:true,minify:true,format:'esm',platform:'browser',splitting:true,metafile:true
+});
+const imports=metafile.outputs['public/app-account.bundle.js'].imports;
+const helpers=imports.filter(i=>i.kind==='import-statement'&&!i.external)
+ .map(i=>'<link rel="modulepreload" href="/'+path.relative('public',i.path)+'">').join('\n');
 const end='</body>';
 if(original.split(end).length!==2)throw new Error('Body anchor not unique');
 const accountVersion=/^[a-f0-9]{40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?'?v='+process.env.VERCEL_GIT_COMMIT_SHA.slice(0,12):'';
 // Start downloading the home module, public cover and public auth configuration while parsing the page.
 replaceOnce('<meta charset="utf-8">',`<meta charset="utf-8">
 <link rel="modulepreload" href="/app-account.bundle.js${accountVersion}">
-<link rel="preload" as="image" href="/media/solaris_2.jpg" fetchpriority="high">
-<script>window.umapiConfigRequest=fetch('/api/auth-config',{cache:'no-store'}).then(r=>r.ok?r:null).catch(()=>null);</script>`);
+${helpers}
+<link rel="preload" as="image" href="/media/gift-previews/solaris_2.webp" fetchpriority="high">
+<script>
+window.umapiStartSession=async function(base){
+ let authUrl=base;
+ if(!authUrl){
+  const r=await fetch('/api/auth-config',{cache:'no-store'});
+  if(!r.ok)throw Error('config');
+  authUrl=(await r.json()).authUrl;
+ }
+ // The SDK handles callback URLs, including token exchange.
+ if(location.search)return {authUrl};
+ try{
+  const r=await fetch(authUrl.replace(/\\/$/,'')+'/get-session',{credentials:'include',cache:'no-store'});
+  if(r.ok){
+   const data=await r.json();
+   if(data===null||data?.user?.id&&data.session?.userId===data.user.id)return {authUrl,data,jwt:r.headers.get('set-auth-jwt')};
+  }
+ }catch{}
+ return {authUrl};
+};
+window.umapiOpening=window.umapiStartSession(${JSON.stringify(publicAuth).replaceAll('<','\\u003c')}).catch(()=>null);
+</script>`);
 original=original.replace(end,'<script type="module" src="/app-account.bundle.js'+accountVersion+'"></script>'+end);
 fs.writeFileSync(path.join(out,'index.html'),original);
 const accountHtml=fs.readFileSync(path.join(__dirname,'account.html'),'utf8').replace('/auth.bundle.js','/auth.bundle.js'+accountVersion).replace('デモ版｜投稿・支援履歴の保存は準備中です。','デモ版｜実際の決済・送金は行いません。');
