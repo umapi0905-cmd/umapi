@@ -12,9 +12,10 @@ function signatureValid(raw,header,secret,now=Date.now()){
  const expected=crypto.createHmac('sha256',secret).update(stamp+'.').update(raw).digest();
  return parts.some(s=>/^v1=[a-f0-9]{64}$/i.test(s)&&crypto.timingSafeEqual(expected,Buffer.from(s.slice(3),'hex')));
 }
+const {amount:giftAmount}=require('../lib/support-gifts.cjs');
 function validGiftAmount(kind,qty,amount){
- if(!Number.isInteger(qty)||qty<1||qty>10)return false;
- return kind==='carrot'?amount===qty*300:kind==='basket'?qty===1&&amount===3000:kind==='bouquet'?qty===1&&amount===10000:false;
+ const expected=giftAmount(kind,qty);
+ return expected!==null && amount===expected;
 }
 async function rawBody(req){
  const parts=[];let size=0;

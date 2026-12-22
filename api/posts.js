@@ -52,9 +52,9 @@ function streamIdentity(cookie){
 function byteRange(header,size){if(typeof header!=='string')return null;const m=/^bytes=(\d*)-(\d*)$/.exec(header);if(!m||(!m[1]&&!m[2]))return false;let start,end;if(!m[1]){const suffix=Number(m[2]);if(!Number.isSafeInteger(suffix)||suffix<=0)return false;start=Math.max(0,size-suffix);end=size-1;}else{start=Number(m[1]);end=m[2]?Number(m[2]):size-1;if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=size||end<start)return false;end=Math.min(end,size-1);}return {start,end};}
 const SUPPORT_ORIGIN='https://umaoshi-git-demo-umapi.vercel.app';
 const SUPPORT_PRICE=300;
-const SUPPORT_GIFTS=Object.freeze({carrot:{name:'応援にんじん',price:300,max:10},basket:{name:'にんじんバスケット',price:3000,max:1},bouquet:{name:'にんじんブーケ',price:10000,max:1}});
-const supportGift=kind=>typeof kind==='string'&&Object.hasOwn(SUPPORT_GIFTS,kind)?SUPPORT_GIFTS[kind]:null;
-const giftAmount=(kind,qty)=>{const g=supportGift(kind);return g&&Number.isInteger(qty)&&qty>=1&&qty<=g.max?g.price*qty:null;};
+const giftTools=require('../lib/support-gifts.cjs');
+const SUPPORT_GIFTS=giftTools.gifts;
+const giftAmount=giftTools.amount;
 const SUPPORT_HORSES={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
 const supportEnabled=()=>process.env.VERCEL_GIT_COMMIT_REF==='demo'&&/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'');
 async function stripeTest(path,form,key,resource='checkout/sessions'){
@@ -76,7 +76,7 @@ async function saveSupportState(sql,row,id,status){
  const [saved]=await sql`UPDATE public.umapi_demo_support_orders SET status=CASE WHEN status='paid' OR ${status}='paid' THEN 'paid' WHEN status='expired' OR ${status}='expired' THEN 'expired' ELSE 'pending' END,paid_at=CASE WHEN ${status}='paid' THEN COALESCE(paid_at,now()) ELSE paid_at END WHERE id=${row.id} AND user_id=${id} RETURNING status`;
  if(!saved)throw Error('support_save');return saved.status;
 }
-const SUPPORT_KINDS=['carrot','basket','bouquet'];
+const SUPPORT_KINDS=Object.keys(SUPPORT_GIFTS);
 const SURVEY_OPTIONS={"gender":["男性","女性","その他"],"region":["北海道","青森県","岩手県","宮城県","秋田県","山形県","福島県","茨城県","栃木県","群馬県","埼玉県","千葉県","東京都","神奈川県","新潟県","富山県","石川県","福井県","山梨県","長野県","岐阜県","静岡県","愛知県","三重県","滋賀県","京都府","大阪府","兵庫県","奈良県","和歌山県","鳥取県","島根県","岡山県","広島県","山口県","徳島県","香川県","愛媛県","高知県","福岡県","佐賀県","長崎県","熊本県","大分県","宮崎県","鹿児島県","沖縄県","海外"],"interests":["競馬が好き","乗馬・馬術が好き","引退競走馬に関心がある","馬の写真・動画を見るのが好き","馬に関わる仕事・活動をしている","特定の推し馬がいる","これから馬について知りたい"],"source":["Instagram","X（旧Twitter）","TikTok","YouTube","友人・知人の紹介","馬術部・牧場からの紹介","インターネット検索","その他"]};
 const jstToday=(now=Date.now())=>new Date(now+9*3600000).toISOString().slice(0,10);
 // Demo only: self-declared age remains for statistics; all registered ages can simulate payments.
@@ -120,13 +120,14 @@ function safeAudience(rows){
  return out;
 }
 function supportPolicyInput(value){
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)return null;
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!SUPPORT_KINDS.includes(k)))return null;
+ if(!Object.hasOwn(value,'bunch'))value={...value,bunch:{open:true,limit:null}};
  const clean={};for(const k of SUPPORT_KINDS){const p=value[k];if(!p||typeof p.open!=='boolean'||!(p.limit===null||Number.isInteger(p.limit)&&p.limit>=1&&p.limit<=10000))return null;clean[k]={open:k==='bouquet'?p.open:true,limit:k==='bouquet'?p.limit:null};}return clean;
 }
 async function supportAvailability(sql,horse){
  const [policy]=await sql`SELECT (settings->'bouquet'->>'open')::boolean AS bouquet_open,(settings->'bouquet'->>'limit')::integer AS bouquet_limit FROM public.umapi_demo_support_policy WHERE horse=${horse}`;
  const counts=await sql`SELECT gift_kind,count(*)::int AS used FROM public.umapi_demo_support_orders WHERE horse=${horse} AND status IN ('pending','paid') AND created_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo') GROUP BY gift_kind`;
- const settings={carrot:{open:true,limit:null},basket:{open:true,limit:null},bouquet:{open:policy?.bouquet_open!==false,limit:policy?.bouquet_limit==null?null:Number(policy.bouquet_limit)}};
+ const settings={carrot:{open:true,limit:null},bunch:{open:true,limit:null},basket:{open:true,limit:null},bouquet:{open:policy?.bouquet_open!==false,limit:policy?.bouquet_limit==null?null:Number(policy.bouquet_limit)}};
  const result={};for(const k of SUPPORT_KINDS){const p=settings[k],used=Number(counts.find(r=>r.gift_kind===k)?.used||0);result[k]={...p,used,available:p.open&&(p.limit===null||used<p.limit)};}return result;
 }
 let cachedJwks=null,cachedJwksUrl='';
@@ -174,7 +175,13 @@ module.exports = async function(req,res){
   sql`ALTER TABLE public.umapi_demo_posts ADD COLUMN IF NOT EXISTS activity_report boolean NOT NULL DEFAULT false`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_support_orders (id uuid PRIMARY KEY,user_id text NOT NULL,horse text NOT NULL CHECK(horse IN ('solaris','dorado','meisa')),quantity integer NOT NULL CHECK(quantity BETWEEN 1 AND 10),amount integer NOT NULL CHECK(amount=quantity*300),stripe_session text UNIQUE,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','expired')),created_at timestamptz NOT NULL DEFAULT now(),paid_at timestamptz)`,
   sql`ALTER TABLE public.umapi_demo_support_orders ADD COLUMN IF NOT EXISTS gift_kind text NOT NULL DEFAULT 'carrot', ADD COLUMN IF NOT EXISTS thanks_video_path text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS thanks_sent_at timestamptz`,
-  sql`DO $$ DECLARE legacy record; BEGIN FOR legacy IN SELECT conname FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND contype='c' AND regexp_replace(pg_get_expr(conbin,conrelid),'[[:space:]()]','','g')='amount=quantity*300' LOOP EXECUTE format('ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT %I',legacy.conname); END LOOP; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND conname='umapi_demo_support_gift_price_check') THEN ALTER TABLE public.umapi_demo_support_orders ADD CONSTRAINT umapi_demo_support_gift_price_check CHECK ((gift_kind='carrot' AND amount=quantity*300) OR (gift_kind='basket' AND quantity=1 AND amount=3000) OR (gift_kind='bouquet' AND quantity=1 AND amount=10000)); END IF; END $$`,
+  sql`ALTER TABLE public.umapi_demo_support_orders
+   ADD COLUMN IF NOT EXISTS gift_version smallint NOT NULL DEFAULT 0,
+   ADD COLUMN IF NOT EXISTS gift_nick varchar(12) NOT NULL DEFAULT '',
+   ADD COLUMN IF NOT EXISTS gift_message varchar(40) NOT NULL DEFAULT ''`,
+  sql`DO $$ DECLARE legacy record; BEGIN FOR legacy IN SELECT conname FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND contype='c' AND regexp_replace(pg_get_expr(conbin,conrelid),'[[:space:]()]','','g')='amount=quantity*300' LOOP EXECUTE format('ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT %I',legacy.conname); END LOOP; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.umapi_demo_support_orders'::regclass AND conname='umapi_demo_gift_price_v5') THEN
+   ALTER TABLE public.umapi_demo_support_orders DROP CONSTRAINT IF EXISTS umapi_demo_support_gift_price_check;
+   ALTER TABLE public.umapi_demo_support_orders ADD CONSTRAINT umapi_demo_gift_price_v5 CHECK ((gift_kind='carrot' AND amount=quantity*300) OR (gift_kind='bunch' AND quantity=1 AND amount=1000) OR (gift_kind='basket' AND quantity=1 AND amount=3000) OR (gift_kind='bouquet' AND quantity=1 AND amount=10000)); END IF; END $$`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_support_user_idx ON public.umapi_demo_support_orders(user_id,created_at DESC)`,
   sql`CREATE TABLE IF NOT EXISTS public.umapi_demo_active_days (user_id text NOT NULL,day date NOT NULL,PRIMARY KEY(user_id,day))`,
   sql`CREATE INDEX IF NOT EXISTS umapi_demo_active_days_day_idx ON public.umapi_demo_active_days(day,user_id)`,
@@ -769,7 +776,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     return res.status(200).json({test:true,estimate:true,horseRate:purposes.horseRate,serviceFeeRate:purposes.serviceFeeRate,feeRate:3.6,month:rollup('month'),all:rollup('all'),metrics:metrics[0]});
    }
-   if(['supportUsage','supportUsageSave','supportStatus','supportCreate','supportVerify','supportHistory','supportMemories','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
+   if(['supportAlbum','supportUsage','supportUsageSave','supportStatus','supportCreate','supportVerify','supportHistory','supportMemories','supportCancel','supportManager','supportPolicySave','supportSendVideo'].includes(b.action)){
     if(process.env.VERCEL_GIT_COMMIT_REF!=='demo')return res.status(403).json({error:'test_only'});
     if(b.action==='supportUsage'||b.action==='supportUsageSave'){
      if(typeof b.horse!=='string'||!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'horse'});
@@ -804,7 +811,8 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      const policy=await supportAvailability(sql,b.horse);if(policy.bouquet.limit!==settings.bouquet.limit||policy.bouquet.open!==settings.bouquet.open)return res.status(409).json({error:'policy_not_saved'});
      return res.status(200).json({test:true,policy});
     }
-    if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
+    if(b.action==='supportAlbum')return res.status(200).json({test:true,orders:await giftTools.album(sql,id)});
+    if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,gift_version,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
     if(b.action==='supportMemories'){
      const [horses,recent]=await Promise.all([
       sql`SELECT horse,count(*)::int AS support_count,COALESCE(sum(amount),0)::text AS support_amount,min(paid_at) AS first_paid,max(paid_at) AS last_paid FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' GROUP BY horse`,
@@ -824,7 +832,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
      if(b.orderId!==undefined&&!uuid(b.orderId))return res.status(400).json({error:'input'});
      const [summary]=await sql`SELECT count(*)::int AS orders,COALESCE(sum(amount),0)::text AS amount,COALESCE(sum(quantity) FILTER (WHERE gift_kind='carrot'),0)::text AS carrots,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NULL)::int AS awaiting,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_amount,count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders, count(*) FILTER (WHERE gift_kind='carrot')::int AS carrot_orders,count(*) FILTER (WHERE gift_kind='basket')::int AS basket_orders,count(*) FILTER (WHERE gift_kind='bouquet')::int AS bouquet_orders,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NOT NULL)::int AS sent FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
-     const orders=await sql`SELECT o.id::text AS id,o.gift_kind,o.quantity,o.amount,o.paid_at,o.thanks_sent_at,COALESCE(u.name,'うまぴユーザー') AS supporter FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id WHERE o.horse=${b.horse} AND o.status='paid' ORDER BY
+     const orders=await sql`SELECT o.id::text AS id,o.gift_kind,o.quantity,o.amount,o.paid_at,o.thanks_sent_at,o.gift_nick,o.gift_message,COALESCE(u.name,'うまぴユーザー') AS supporter FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id WHERE o.horse=${b.horse} AND o.status='paid' ORDER BY
       CASE WHEN o.id=${b.orderId??null}::uuid THEN 0 ELSE 1 END,
       CASE WHEN o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL THEN COALESCE(o.paid_at,o.created_at) END ASC NULLS LAST,
       o.paid_at DESC,o.id DESC LIMIT 100`;
@@ -853,13 +861,15 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      const ageStatus=await supportAgeStatus(sql,id);
      if(ageStatus==='survey_required')return res.status(409).json({error:'survey_required'});
      const kind=b.gift??'carrot',amount=giftAmount(kind,b.quantity);if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||amount===null)return res.status(400).json({error:'input'});
+     const card=giftTools.inscription(b);
+     if(!card||typeof b.horse!=='string')return res.status(400).json({error:'input'});
      // A horse policy row serializes new order reservations and policy changes.
      // Count by acceptance month; pending orders reserve capacity until confirmed expired.
      await sql.transaction([
       sql`INSERT INTO public.umapi_demo_support_policy(horse) VALUES (${b.horse}) ON CONFLICT DO NOTHING`,
       sql`SELECT horse FROM public.umapi_demo_support_policy WHERE horse=${b.horse} FOR UPDATE`,
-      sql`INSERT INTO public.umapi_demo_support_orders(id,user_id,horse,quantity,amount,gift_kind)
-       SELECT ${b.id},${id},${b.horse},${b.quantity},${amount},${kind}
+      sql`INSERT INTO public.umapi_demo_support_orders(id,user_id,horse,quantity,amount,gift_kind,gift_version,gift_nick,gift_message)
+       SELECT ${b.id},${id},${b.horse},${b.quantity},${amount},${kind},${card.version},${card.nick},${card.message}
        FROM public.umapi_demo_support_policy p WHERE p.horse=${b.horse}
        AND (${kind}<>'bouquet' OR (p.settings->${kind}->>'open')::boolean IS TRUE)
        AND (${kind}<>'bouquet' OR (p.settings->${kind}->>'limit') IS NULL OR
@@ -867,8 +877,9 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
        AND (SELECT count(*) FROM public.umapi_demo_support_orders WHERE user_id=${id} AND created_at>now()-interval '1 hour')<20
        ON CONFLICT DO NOTHING`
      ],{isolationLevel:'ReadCommitted'});
-     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status,created_at FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
+     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status,created_at,gift_version,gift_nick,gift_message FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
      if(!row){const policy=await supportAvailability(sql,b.horse);return res.status(409).json({error:!policy[kind].open?'support_paused':!policy[kind].available?'support_limit':'order'});}
+     if(card.version===5&&(row.gift_version!==5||row.gift_nick!==card.nick||row.gift_message!==card.message))return res.status(409).json({error:'order'});
      if(row.horse!==b.horse||Number(row.quantity)!==b.quantity||row.gift_kind!==kind||Number(row.amount)!==amount)return res.status(409).json({error:'order'});
      if(row.status!=='pending')return res.status(200).json({test:true,orderId:row.id,verify:true});
      if(!row.stripe_session&&Date.now()-Date.parse(row.created_at)>23*3600000)return res.status(409).json({error:'order_expired'});
@@ -888,16 +899,16 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      await saveSupportState(sql,row,id,supportIntentStatus(intent));
      return res.status(200).json({test:true,orderId:row.id,verify:true});
     }
-    const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
+    const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,gift_version,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
     if(!row)return res.status(404).json({error:'order'});
     const canPurchase=(await supportAgeStatus(sql,id))!=='survey_required'&&!row.stripe_session?.startsWith('cs_test_');
     if(b.action==='supportCancel'&&row.status==='pending'&&!row.stripe_session){
      // No linked Stripe object means confirmation could not have begun.
      const [canceled]=await sql`UPDATE public.umapi_demo_support_orders SET status='expired' WHERE id=${row.id} AND user_id=${id} AND stripe_session IS NULL AND status='pending' RETURNING status`;
-     if(canceled)return res.status(200).json({test:true,status:'expired',canPurchase:false,hasSession:false,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+     if(canceled)return res.status(200).json({test:true,status:'expired',canPurchase:false,hasSession:false,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind,gift_version:row.gift_version});
      return res.status(409).json({error:'order_changed'});
     }
-    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,canPurchase,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+    if(row.status==='paid'||row.status==='expired'||!row.stripe_session)return res.status(200).json({test:true,status:row.status,canPurchase,hasSession:Boolean(row.stripe_session),horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind,gift_version:row.gift_version});
     if(/^pi_[A-Za-z0-9]+$/.test(row.stripe_session)){
      let intent=await stripeIntent('/'+encodeURIComponent(row.stripe_session));
      if(!validSupportIntent(intent,row))throw Error('stripe_mismatch');
@@ -907,7 +918,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
       if(!validSupportIntent(intent,row))throw Error('stripe_mismatch');
      }
      const status=await saveSupportState(sql,row,id,supportIntentStatus(intent));
-     return res.status(200).json({test:true,status,canPurchase,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+     return res.status(200).json({test:true,status,canPurchase,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind,gift_version:row.gift_version});
     }
     let session=await stripeTest('/'+encodeURIComponent(row.stripe_session));if(!validSupportSession(session,row))throw Error('stripe_mismatch');
     if(b.action==='supportCancel'&&session.status==='open'){
@@ -918,7 +929,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     const status=session.status==='complete'&&session.payment_status==='paid'?'paid':session.status==='expired'?'expired':'pending';
     const [saved]=await sql`UPDATE public.umapi_demo_support_orders SET status=CASE WHEN status='paid' OR ${status}='paid' THEN 'paid' WHEN status='expired' OR ${status}='expired' THEN 'expired' ELSE 'pending' END,paid_at=CASE WHEN ${status}='paid' THEN COALESCE(paid_at,now()) ELSE paid_at END WHERE id=${row.id} AND user_id=${id} RETURNING status`;
-    return res.status(200).json({test:true,status:saved.status,canPurchase,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind});
+    return res.status(200).json({test:true,status:saved.status,canPurchase,hasSession:true,horse:row.horse,quantity:row.quantity,amount:row.amount,gift_kind:row.gift_kind,gift_version:row.gift_version});
    }
    if(b.action==='edit')return res.status(403).json({error:'editing_disabled'});
    if(b.action==='videoPosters'){
