@@ -812,6 +812,17 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      return res.status(200).json({test:true,policy});
     }
     if(b.action==='supportAlbum')return res.status(200).json({test:true,orders:await giftTools.album(sql,id)});
+    if(b.action==='supportHistory'&&b.view==='horseDM'){
+     // Individual videos may arrive after the order has left the recent history.
+     const orders=await sql`WITH recent AS (
+       SELECT id FROM public.umapi_demo_support_orders WHERE user_id=${id} AND status='paid' ORDER BY paid_at DESC,id DESC LIMIT 50
+      )
+      SELECT id::text AS id,horse,quantity,amount,gift_kind,gift_version,status,created_at,paid_at,thanks_sent_at
+      FROM public.umapi_demo_support_orders
+      WHERE user_id=${id} AND status='paid' AND (gift_kind='bouquet' OR id IN (SELECT id FROM recent))
+      ORDER BY paid_at DESC,id DESC`;
+     return res.status(200).json({test:true,orders});
+    }
     if(b.action==='supportHistory'){const orders=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,gift_version,status,created_at,paid_at,thanks_sent_at,(stripe_session IS NOT NULL) AS has_session FROM public.umapi_demo_support_orders WHERE user_id=${id} ORDER BY created_at DESC LIMIT 50`;return res.status(200).json({test:true,orders});}
     if(b.action==='supportMemories'){
      const [horses,recent]=await Promise.all([
@@ -831,7 +842,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(b.action==='supportManager'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
      if(b.orderId!==undefined&&!uuid(b.orderId))return res.status(400).json({error:'input'});
-     const [summary]=await sql`SELECT count(*)::int AS orders,COALESCE(sum(amount),0)::text AS amount,COALESCE(sum(quantity) FILTER (WHERE gift_kind='carrot'),0)::text AS carrots,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NULL)::int AS awaiting,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_amount,count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders, count(*) FILTER (WHERE gift_kind='carrot')::int AS carrot_orders,count(*) FILTER (WHERE gift_kind='basket')::int AS basket_orders,count(*) FILTER (WHERE gift_kind='bouquet')::int AS bouquet_orders,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NOT NULL)::int AS sent FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
+     const [summary]=await sql`SELECT count(*)::int AS orders,COALESCE(sum(amount),0)::text AS amount,COALESCE(sum(quantity) FILTER (WHERE gift_kind='carrot'),0)::text AS carrots,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NULL)::int AS awaiting,COALESCE(sum(amount) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')),0)::text AS month_amount,count(*) FILTER (WHERE paid_at >= (date_trunc('month',now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))::int AS month_orders, count(*) FILTER (WHERE gift_kind='carrot')::int AS carrot_orders,count(*) FILTER (WHERE gift_kind='bunch')::int AS bunch_orders,count(*) FILTER (WHERE gift_kind='basket')::int AS basket_orders,count(*) FILTER (WHERE gift_kind='bouquet')::int AS bouquet_orders,count(*) FILTER (WHERE gift_kind='bouquet' AND thanks_sent_at IS NOT NULL)::int AS sent FROM public.umapi_demo_support_orders WHERE horse=${b.horse} AND status='paid'`;
      const orders=await sql`SELECT o.id::text AS id,o.gift_kind,o.quantity,o.amount,o.paid_at,o.thanks_sent_at,o.gift_nick,o.gift_message,COALESCE(u.name,'うまぴユーザー') AS supporter FROM public.umapi_demo_support_orders o LEFT JOIN neon_auth."user" u ON u.id::text=o.user_id WHERE o.horse=${b.horse} AND o.status='paid' ORDER BY
       CASE WHEN o.id=${b.orderId??null}::uuid THEN 0 ELSE 1 END,
       CASE WHEN o.gift_kind='bouquet' AND o.thanks_sent_at IS NULL THEN COALESCE(o.paid_at,o.created_at) END ASC NULLS LAST,

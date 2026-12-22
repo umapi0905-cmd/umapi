@@ -326,7 +326,7 @@ function mountSupportDM(root){
  function status(s){const el=node.querySelector('[data-dm-status]');if(el)el.textContent=s;}
  async function refresh(){
   if(!alive()||m.loading)return;m.loading=true;status('更新中…');
-  try{const data=await accountRequest('/api/posts',{action:'supportHistory'});if(!alive())return;if(data.test!==true||!Array.isArray(data.orders))throw Error('dm');a.dmOrders=data.orders;if(a.dmSection!=='horse')return;const before=root.scrollTop,nearBottom=root.scrollHeight-root.clientHeight-before<100;m.loading=false;draw(Boolean(a.dmHorse&&nearBottom));}
+  try{const data=await accountRequest('/api/posts',{action:'supportHistory',view:'horseDM'});if(!alive())return;if(data.test!==true||!Array.isArray(data.orders))throw Error('dm');if(data.orders.some(r=>r.thanks_sent_at&&!a.dmOrders?.some(old=>old.id===r.id&&old.thanks_sent_at)))forgetGiftRows(a);a.dmOrders=data.orders;if(a.dmSection!=='horse')return;const before=root.scrollTop,nearBottom=root.scrollHeight-root.clientHeight-before<100;m.loading=false;draw(Boolean(a.dmHorse&&nearBottom));}
   catch{if(alive()){m.loading=false;status('取得できませんでした。更新を押して再試行してください。');}}finally{m.loading=false;}
  }
  node.addEventListener('click',async e=>{
@@ -366,9 +366,19 @@ async function openManagerSupport(horse,{orderId,waiting=false}={}){
  let lastSent='';
  const a=supportMember();if(!a||!a.managerHorses?.includes(horse))return;const ui=supportDialog(horseNames[horse]+'のテスト支援管理');if(!ui)return;const {d,q}=ui;const live=()=>d.open&&window.umapiAccount===a;let busy=false,loading=false,filter=waiting?'waiting':'all',gift='all',search='';
  // Keep feedback visible even when a long order list is scrolled.
- const status=q('status');
- q('body').before(status);
- status.style.cssText='position:sticky;top:0;background:white;color:#286348;font-size:13px;z-index:1;padding:8px 0;overflow-wrap:anywhere';
+ const status=q('status'),bar=document.createElement('div'),header=d.querySelector('header');
+ bar.style.cssText='position:sticky;top:-20px;background:white;z-index:2;padding-top:12px;margin-top:-12px;border-bottom:1px solid #e1e8e3;margin-bottom:10px';
+ header.style.marginBottom='0';
+ status.style.cssText='color:#286348;font-size:13px;padding:7px 0;overflow-wrap:anywhere';
+ d.prepend(bar);bar.append(header,status);
+ let focusOrder=Boolean(orderId||waiting);
+ function revealOrder(row){
+  if(!row)return;
+  requestAnimationFrame(()=>{
+   if(!live()||!row.isConnected||row.hidden)return;
+   d.scrollTop+=row.getBoundingClientRect().top-d.getBoundingClientRect().top-bar.offsetHeight;
+  });
+ }
  const money=n=>'¥'+Number(n||0).toLocaleString('ja-JP');
  const jst=v=>v?new Date(v).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'日時不明';
  async function load(){if(!live()||busy||loading)return;loading=true;q('status').textContent='読み込み中…';try{const data=await accountRequest('/api/posts',{action:'supportManager',horse,orderId});if(!live())return;if(data.test!==true||!Array.isArray(data.orders)||!data.summary)throw Error('support');
@@ -426,14 +436,14 @@ async function openManagerSupport(horse,{orderId,waiting=false}={}){
  const resultInfo=document.createElement('p');resultInfo.style.cssText='font-size:12px;color:#63716a;margin:8px 0';const rows=document.createElement('div');
  function apply(){let n=0;for(const row of rows.children){const ok=(filter==='all'||row.dataset.thanks===filter)&&(gift==='all'||row.dataset.gift===gift)&&(!search||row.dataset.search.includes(search.trim().toLocaleLowerCase('ja-JP')));row.hidden=!ok;row.style.display=ok?'':'none';if(ok)n++;}resultInfo.textContent=n+'件表示 / 取得 '+data.orders.length+'件'+(Number(stats.orders)>data.orders.length?'（最大100件・未送信優先）':'');if(!n)resultInfo.textContent+=' ・該当する支援はありません';}
  controls.append(selector('お礼動画の状態',[['all','すべての状態'],['waiting','動画 未送信'],['sent','動画 送信済み']],filter,v=>{filter=v;apply();}),selector('ギフトの種類',[['all','すべてのギフト'],...Object.entries(supportGifts).map(([k,g])=>[k,g.name])],gift,v=>{gift=v;apply();}));
- const query=document.createElement('input');query.type='search';query.placeholder='支援者の名前で検索';query.setAttribute('aria-label','支援者の名前で検索');query.value=search;query.style.cssText='grid-column:1/-1;width:100%;box-sizing:border-box;border:1px solid #dfe8e1;border-radius:10px;padding:10px;font:inherit;font-size:16px';query.oninput=()=>{search=query.value;apply();};controls.append(query);body.append(controls,resultInfo,rows);
+ const query=document.createElement('input');query.type='search';query.placeholder='名前・ニックネームで検索';query.setAttribute('aria-label','名前・ニックネームで検索');query.value=search;query.style.cssText='grid-column:1/-1;width:100%;box-sizing:border-box;border:1px solid #dfe8e1;border-radius:10px;padding:10px;font:inherit;font-size:16px';query.oninput=()=>{search=query.value;apply();};controls.append(query);body.append(controls,resultInfo,rows);
  queue.onclick=()=>{
   if(busy||loading)return;
   filter='waiting';gift='all';search='';query.value='';
   controls.children[0].value=filter;controls.children[1].value=gift;
-  reports.open=false;apply();d.scrollTop=0;
+  reports.open=false;apply();revealOrder(rows.querySelector('[data-thanks=waiting]:not([hidden])'));
  };
- for(const r of data.orders){const row=document.createElement('section');row.style.cssText='border:1px solid #dfe8e1;border-radius:12px;padding:12px;margin-bottom:8px;overflow-wrap:anywhere';row.dataset.gift=r.gift_kind||'carrot';row.dataset.thanks=r.gift_kind==='bouquet'?(r.thanks_sent_at?'sent':'waiting'):'none';row.dataset.search=String(r.supporter||'').toLocaleLowerCase('ja-JP');const title=document.createElement('b');title.textContent=r.supporter+' さん';const detail=document.createElement('p');detail.textContent=giftTitle(r)+'・¥'+Number(r.amount).toLocaleString('ja-JP')+'・'+jst(r.paid_at);row.append(title,detail);
+ for(const r of data.orders){const row=document.createElement('section');row.style.cssText='border:1px solid #dfe8e1;border-radius:12px;padding:12px;margin-bottom:8px;overflow-wrap:anywhere';row.dataset.gift=r.gift_kind||'carrot';row.dataset.thanks=r.gift_kind==='bouquet'?(r.thanks_sent_at?'sent':'waiting'):'none';row.dataset.search=[r.supporter,r.gift_nick].join(' ').toLocaleLowerCase('ja-JP');const title=document.createElement('b');title.textContent=r.supporter+' さん';const detail=document.createElement('p');detail.textContent=giftTitle(r)+'・¥'+Number(r.amount).toLocaleString('ja-JP')+'・'+jst(r.paid_at);row.append(title,detail);
  if(r.gift_nick||r.gift_message){
   const note=document.createElement('p');note.style.cssText='padding:10px;margin:8px 0;background:#f3f6ed;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;font-size:13px';
   note.textContent=[r.gift_nick?((r.gift_kind==='bouquet'?'動画で呼ぶ名前　':'ニックネーム　')+r.gift_nick):'',r.gift_message].filter(Boolean).join('\n');
@@ -465,6 +475,11 @@ async function openManagerSupport(horse,{orderId,waiting=false}={}){
  }finally{busy=false;if(file.isConnected){button.disabled=false;file.disabled=false;}}};const hint=document.createElement('p');hint.textContent='① 動画を選択（MP4 / MOV） → ② 送信';hint.style.cssText='font-size:12px;color:#63716a;margin:8px 0';row.append(hint,file,button);}}
  rows.append(row);}
  apply();
+ if(focusOrder){
+  if(orderId&&data.orders[0]?.id===orderId)revealOrder(rows.firstElementChild);
+  else if(waiting)revealOrder(rows.querySelector('[data-thanks=waiting]:not([hidden])'));
+  focusOrder=false;
+ }
  status.textContent=lastSent||(orderId&&!data.orders.some(r=>r.id===orderId)?'該当のギフトが見つかりません。':data.orders.length?'決済完了分のみ表示 ・ 未送信は古い順':'まだ完了した応援はありません。');
  lastSent='';
  }catch(err){
