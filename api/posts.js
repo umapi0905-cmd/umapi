@@ -974,6 +974,20 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
      if(typeof b.active!=='boolean'||(b.action==='repost'&&b.id.startsWith('00000000-0000-4000-8000-')))return res.status(400).json({error:'input'});
      if(b.active)await sql`INSERT INTO public.umapi_demo_post_reactions(post_id,user_id,kind) VALUES(${b.id},${id},${b.action}) ON CONFLICT DO NOTHING`;
      else await sql`DELETE FROM public.umapi_demo_post_reactions WHERE post_id=${b.id} AND user_id=${id} AND kind=${b.action}`;
+     if(b.action==='repost'&&b.compact===true){
+      stage='read';
+      // Return the count, viewer state and most recent remaining sharer in one snapshot.
+      const [reaction]=await sql`WITH shares AS (
+       SELECT user_id,created_at FROM public.umapi_demo_post_reactions WHERE post_id=${b.id} AND kind='repost'
+      ) SELECT totals.*,latest.repost_author,latest.repost_author_id,latest.repost_at FROM
+       (SELECT count(*)::int AS reposts,COALESCE(bool_or(user_id=${id}),false) AS reposted FROM shares) totals
+       LEFT JOIN LATERAL (
+        SELECT COALESCE(u.name,'うまぴユーザー') AS repost_author,r.user_id AS repost_author_id,r.created_at AS repost_at
+        FROM shares r JOIN neon_auth."user" u ON u.id::text=r.user_id
+        ORDER BY r.created_at DESC,r.user_id LIMIT 1
+       ) latest ON true`;
+      return res.status(200).json({reaction:{id:b.id,...reaction}});
+     }
      if(b.action==='like'&&b.compact===true){
       stage='read';
       const [reaction]=await sql`SELECT count(*)::int AS likes,COALESCE(bool_or(user_id=${id}),false) AS liked FROM public.umapi_demo_post_reactions WHERE post_id=${b.id} AND kind='like'`;

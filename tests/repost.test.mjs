@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {PGlite} from '@electric-sql/pglite';
+
+test('reposts are idempotent, scoped to the viewer, and preserve other sharers',async t=>{
+ const db=new PGlite();
+ t.after(()=>db.close());
+ const sql=(strings,...args)=>db.query(strings.reduce((s,p,i)=>s+(i?'$'+i:'')+p,''),args).then(r=>r.rows);
+ sql.transaction=queries=>Promise.all(queries);
+ await db.exec(`CREATE SCHEMA neon_auth;
+ CREATE TABLE neon_auth."user"(id text,name text,email text,"emailVerified" boolean);
+ INSERT INTO neon_auth."user" SELECT id,id,id||'@example.test',true FROM unnest(ARRAY['author','first','second']) u(id);`);
+ const url=new URL('../api/posts.js',import.meta.url),localRequire=createRequire(url),mod={};
+ const source=readFileSync(url,'utf8').replace("await import('jose')","identity");
+ const identity={createRemoteJWKSet:()=>null,jwtVerify:async token=>({payload:{sub:token.split('.')[0]}})};
+ const env={VERCEL_GIT_COMMIT_REF:'demo',VERCEL_ENV:'preview',NEON_AUTH_URL:'https://auth.example.test'};
+ new Function('module','require','identity','process','fetch',source)(
+  mod,key=>key==='@neondatabase/serverless'?{neon:()=>sql}:localRequire(key),identity,{env},()=>{throw Error('network disabled')});
+ async function request(user,body,query={},expected=200){
+  const res={setHeader(){},status(n){this.code=n;return this},json(data){this.data=data}};
+  await mod.exports({method:body?'POST':'GET',headers:{authorization:'Bearer '+user+'.b.c'},query,body},res);
+  assert.equal(res.code,expected,JSON.stringify(res.data).slice(0,140));
+  return res.data;
+ }
+ const {version}=await request('author',{action:'legalStatus'});
+ await db.exec(`INSERT INTO umapi_demo_monitor_access(email,cohort) SELECT email,'development' FROM neon_auth."user"`);
+ for(const user of ['first','second','author'])await request(user,{action:'legalAccept',version,agree:true});
+ const id=randomUUID();
+ await sql`INSERT INTO umapi_demo_posts(id,user_id,horse_id,body) VALUES(${id},'author','solaris','hello')`;
+ const change=async(user,active,expected)=>request(user,{action:'repost',active,id,compact:true},{},expected);
+ const feed=async user=>(await request(user,null,{compact:'1',horse:'solaris'})).posts.find(p=>p.id===id);
+ const notices=async()=>(await request('author',null,{inbox:'1'})).notifications.filter(n=>n.kind==='repost');
+ const once=await change('first',true);
+ assert.equal(once.posts,undefined);
+ assert.equal(once.reaction.reposts,1);
+ assert.deepEqual(await change('first',true),once);
+ assert.equal((await notices()).length,1);
+ assert.equal((await feed('second')).reposted,false);
+ assert.equal((await feed('first')).reposted,true);
+ const twice=await change('second',true);
+ assert.equal(twice.reaction.reposts,2);
+ const undo=await change('second',false);
+ assert.equal(undo.reaction.repost_author_id,'first');
+ assert.equal(undo.reaction.reposted,false);
+ assert.equal(undo.reaction.reposts,1);
+ assert.deepEqual(await change('second',false),undo);
+ assert.equal((await feed('first')).reposted,true);
+ assert.equal((await notices()).length,1);
+ const last=await change('first',false);
+ assert.equal(last.reaction.repost_author_id,null);
+ assert.equal((await feed('first')).reposts,0);
+ assert.equal((await notices()).length,0);
+ await sql`INSERT INTO umapi_demo_post_reports(post_id,user_id) VALUES(${id},'second')`;
+ await change('second',true,404);
+ assert.equal(await feed('second'),undefined);
+ assert.equal((await notices()).length,0);
+});

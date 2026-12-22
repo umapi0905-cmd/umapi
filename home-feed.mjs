@@ -37,12 +37,14 @@ export function homeQueue(first,pin,history={}){
  const known=new Set();
  const prefs=first.interests||[];
  let pending=null,remaining=[],next=null,last=[];
+ // A horse page can change a reaction while a home page is buffered or in flight.
+ const changes=new Map();
  function add(page){
   if(!Array.isArray(page.posts)||page.next&&typeof page.next!=='string')throw Error('home page');
   if(page.next&&page.next===next)throw Error('stalled cursor');
   for(const p of page.posts){
    if(!p?.id||known.has(p.id))continue;
-   known.add(p.id);remaining.push(p);
+   known.add(p.id);remaining.push(Object.assign(p,changes.get(p.id)));
   }
   next=page.next||null;
  }
@@ -50,6 +52,11 @@ export function homeQueue(first,pin,history={}){
  return {
   get more(){return remaining.length>0||!!next;},
   get buffered(){return remaining.length;},
+  patchReaction(id,patch){
+   const card=remaining.find(p=>p.id===id);
+   if(card)Object.assign(card,patch);
+   else if(!known.has(id))changes.set(id,{...changes.get(id),...patch});
+  },
   fetch(read){
    if(pending)return pending;
    if(!next)return Promise.resolve();

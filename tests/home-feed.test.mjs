@@ -94,3 +94,23 @@ test('refresh reuses only complete unchanged photos on the new authorized page',
   assert.equal(fresh.photo,undefined);
  }
 });
+
+test('horse page changes survive buffered and in-flight home cards',async()=>{
+ const {homeQueue}=await import('../home-feed.mjs');
+ const cards=Array.from({length:8},(_,i)=>make(String(i),'solaris'));
+ const q=homeQueue({posts:cards,next:'cursor'});
+ const first=q.take();
+ const buffered=cards.find(p=>!first.includes(p));
+ q.patchReaction(buffered.id,{reposted:true,reposts:1});
+ assert.equal(q.take().find(p=>p.id===buffered.id).reposted,true);
+ let finish;
+ const reading=q.fetch(()=>new Promise(resolve=>{finish=resolve;}));
+ q.patchReaction('later',{reposted:true,reposts:1});
+ q.patchReaction('later',{liked:true,likes:1});
+ q.patchReaction('later',{reposted:false,reposts:0});
+ finish({posts:[make('later','dorado',{reposted:true,reposts:1})]});
+ await reading;
+ const [later]=q.take();
+ assert.deepEqual([later.reposted,later.reposts,later.liked,later.likes],[false,0,true,1]);
+ assert.equal(q.more,false);
+});
