@@ -463,8 +463,53 @@ input:focus{outline:2px solid #36765a}
 #confirm #usage button{padding:8px 12px;background:#e8ede5;border-radius:9px}
 #confirm .panel{flex:none}
 #base header .row{gap:7px}
-#leave{order:3}
 #app #waiting{z-index:300}
+/* Use the profile's palette, photo fade and controls until the gift is sent. */
+:root{--paper:#fcfcfa;--turf:#1b3a2d;--green:#2e6b4f;--dark:#1f2a24;--muted:#6b7770;--line:#e1e8e3;--tint:#eaf2ec;--sans:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo","Noto Sans JP","Noto Sans CJK JP",system-ui,sans-serif}
+#app{--edge:clamp(14px,5.13cqw,20px)}
+#base,#album,.overlay,.overlay .panel,.sheet{background:var(--paper);color:var(--dark);font-feature-settings:"palt";box-shadow:none;border-radius:0}
+#base .portrait{height:max(142px,100cqh - var(--sheet));background:linear-gradient(to top,#fcfcfa 18%,transparent) bottom/100% min(150px,76%) no-repeat,var(--story) center 38%/cover}
+[data-horse="1"] #base .portrait{background-position:bottom,50% 35%}
+#base header{padding:max(8px,env(safe-area-inset-top)) 12px 0;color:var(--turf)}
+#base header button,.overlay .back,#album .aRound{color:var(--turf);background:#fffffff0;border:0;backdrop-filter:none}
+#base header .round .ic{width:22px;height:22px}
+#base .intro{color:var(--dark);text-shadow:none;padding:8px var(--edge) 12px;min-height:96px}
+#base h1{margin:0;line-height:1.15;font-weight:800;font-size:clamp(20px,6.3cqw,28px);letter-spacing:.01em}
+#horses{right:var(--edge);bottom:5px;gap:3px;background:none;padding:0;backdrop-filter:none}
+#horses button span{box-shadow:0 0 0 2px white}
+#horses [aria-pressed=true] span,#album .aHorses [aria-pressed=true] i{box-shadow:0 0 0 2px white,0 0 0 4px var(--green)}
+#base .sheet{padding-top:10px}
+#base h2{font-size:16px;letter-spacing:0}
+#mini,#aLevel,#album .aRound,.overlay .back,.overlay .chips [aria-pressed=true],#confirm #usage button{background:var(--tint);color:var(--turf)}
+#grid .tile{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:none}
+#grid .tile[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green);background:#f4f8f5}
+#grid .perk{color:#476151}
+#grid .later{background:#f1e6da;color:#8a5a2b}
+#base .primary,.overlay .primary{height:47px;background:var(--turf);font-size:14.5px;border-radius:14px;box-shadow:none;letter-spacing:0}
+#base .primary .ic,.overlay .primary .ic{color:white}
+.overlay{backdrop-filter:none}
+.overlay .panel{min-height:100%;flex:none;padding-top:max(9px,env(safe-area-inset-top))}
+.overlay .nav{margin-bottom:12px}
+#confirm .letter{border-radius:15px;background:#f4f8f5;border-color:var(--line);padding:14px}
+#confirm .letter:before{display:none}
+#confirm .letter h3,#confirm .letter small{color:var(--turf)}
+#confirm .letter p{margin:8px 0 0;min-height:1.5em}
+#confirm .letter .sig{margin-top:5px}
+#confirm .chips button,#confirm input,#confirm .kv{border-color:var(--line)}
+#confirm .what{background:var(--tint);color:var(--turf)}
+#confirm .field{margin-top:12px}
+#confirm .kv{margin:12px 0 6px;padding-top:10px}
+#album .bookHead{color:var(--dark);background:var(--paper);padding-top:max(9px,env(safe-area-inset-top))}
+#album .bookHead:before,#album .bookHead:after{display:none}
+#album .aHorses button{color:var(--muted)}
+#album .aHorses [aria-pressed=true]{color:var(--turf)}
+#album .aTabs{background:var(--paper);box-shadow:0 1px 0 var(--line)}
+#album .aTabs [aria-pressed=true]{color:var(--turf);border-color:var(--green)}
+#album .aVideo{background-image:linear-gradient(transparent,#3c081b44),var(--preview)}
+#album .aMat canvas:not([width]){opacity:0}
+#album .aMat.failed{background:var(--preview) center 35%/cover}
+@container (max-height:640px){#base .sheet{padding-top:4px}#base .intro{padding-bottom:9px}#base .primary{height:44px}}
+@container (max-width:355px){#horses{gap:1px;right:12px}#base #review{font-size:13px}#album .aTop .aRound{margin-right:0}}
 </style>
 </head>
 <body>
@@ -473,16 +518,14 @@ input:focus{outline:2px solid #36765a}
  <div id="base">
   <div class="portrait"></div>
   <header>
-   <div class="brand"><span data-icon="shoe"></span>うまぴ</div>
+   <button class="round" aria-label="ギフトを閉じる" id="leave"><span data-icon="left"></span></button>
    <div class="row">
-    <button class="round" aria-label="ギフトを閉じる" id="leave"><span data-icon="close"></span></button>
     <button class="round" id="sound" aria-label="効果音をオンにする" aria-pressed="false"></button>
     <button id="history" class="small"><span data-icon="album"></span>思い出</button>
    </div>
   </header>
-  <div class="intro"><div class="eyebrow"><span></span> SOLARIS</div><h1>ソラリスに贈る</h1><div id="horses" role="group" aria-label="贈る馬を選ぶ"></div></div>
+  <div class="intro"><h1>ソラリスに贈る</h1><div id="horses" role="group" aria-label="贈る馬を選ぶ"></div></div>
   <section class="sheet" id="sheet">
-   <div class="handle"></div>
    <div class="heading"><h2>にんじんギフト</h2><button id="mini"><span data-icon="heart"></span>推し活 Lv.0</button></div>
    <p class="sub">飼料や健康管理など、馬の暮らしを支えるギフトです。</p>
    <div id="grid" aria-label="ギフトを選ぶ" role="group"></div>
@@ -596,15 +639,15 @@ let selected=1,notes=['いつもありがとう！','今日もお疲れさま','
 const album=$('#album'),detail=$('#detail');
 const controls=[base,confirmView,stage,mem,album,detail];
 function show(view,focus){
- controls.forEach(e=>{e.inert=e!==view;e.hidden=e!==base&&e!==view});
+ controls.forEach(e=>{e.inert=e!==view;e.hidden=e!==view});
  view.scrollTop=0;
  if(focus)focus.focus({preventScroll:true});
 }
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 const anim=(el,keyframes,options)=>reduce.matches||!el?null:el.animate(keyframes,options);
-function slideIn(el){anim(el,[{transform:'translateY(50%)',opacity:.5},{transform:'none',opacity:1}],{duration:310,easing:'cubic-bezier(.25,.8,.3,1)'})}
+function slideIn(el){anim(el,[{transform:'translateY(8px)',opacity:.85},{transform:'none',opacity:1}],{duration:165,easing:'cubic-bezier(.25,.8,.3,1)'})}
 function speak(s){$('#announce').textContent=s}
-const nowLevel=()=>(wearing?avatarView(wearing):icon('heart'))+'推し活 Lv.'+supportLevel(sum);
+const nowLevel=()=>!hasLedger?icon('heart')+'推し活':(wearing?avatarView(wearing):icon('heart'))+'推し活 Lv.'+supportLevel(sum);
 function setSound(){
  $('#sound').innerHTML=icon(sound?'sound':'mute');$('#sound').setAttribute('aria-pressed',sound);$('#sound').setAttribute('aria-label',sound?'効果音をオフにする':'効果音をオンにする');
 }
@@ -642,12 +685,12 @@ function swipe(el,side,down){
 }
 swipe(grid,d=>choose((selected+d+4)%4));
 const nav=title=>'<div class="nav"><button class="back" aria-label="戻る">'+icon('left')+'</button><h2>'+title+'</h2></div>';
-function home(){if(submitting)return;closeReward();album.replaceChildren();stopShow();show(base,grid.children[selected]);stage.replaceChildren();confirmView.replaceChildren();mem.replaceChildren();choose(selected,false)}
+function home(){if(submitting)return;fromMyPage=false;closeReward();album.replaceChildren();stopShow();show(base,grid.children[selected]);stage.replaceChildren();confirmView.replaceChildren();mem.replaceChildren();choose(selected,false)}
 function openReview(){
  if(!bridge||submitting)return;
  const g=gifts[selected];
  confirmView.innerHTML=`<div class="panel" style="${styleOf(g)}">${nav('ギフトを確認')}
- <div class="letter"><h3><span>To</span> ${horse.name}</h3>${art(g.i)}<p id="words"></p><div class="sig"><small id="from"></small></div></div>
+ <div class="letter"><h3>${horse.name}へ</h3>${art(g.i)}<p id="words"></p><div class="sig"><small id="from"></small></div></div>
  <label for="message" class="field">ひとことを添える（任意）</label>
  <input id="message" type="text" maxlength="40" aria-label="${horse.name}へのメッセージ" placeholder="40文字まで" autocomplete="off">
  <div class="chips">${notes.map(s=>'<button>'+s+'</button>').join('')}</div>
@@ -703,12 +746,13 @@ function openReview(){
   payload??={action:'supportCreate',giftVersion:5,id:crypto.randomUUID(),horse:selectedHorse,
     gift:kind,quantity:Number(quantity?.value||1),nick:nick.trim(),message:msg.trim()};
   const current=payload;
+  if(animateGift&&!reduce.matches)prepareClip();
   feedback.textContent='テスト支援を確認しています…';
   try{
    const result=await bridge.send(current);
    if(!valid())return;
    if(!result.paid){bridge.result(current.id);return}
-   loadLedger(result.rows);
+   hasLedger=true;loadLedger(result.rows);
    const entry=entries.find(x=>x.id===current.id);
    if(!entry){bridge.result(current.id);return}
    submitting=false;msg='';nick='';choose(selected,false);
@@ -732,8 +776,28 @@ function openReview(){
 $('#review').onclick=openReview;
 swipe(confirmView,null,home);
 confirmView.onclick=e=>{if(e.target===confirmView)home()};
-$('#mini').onclick=()=>openMemories();
-$('#history').onclick=()=>book();
+async function fetchMemories(){
+ if(hasLedger)return;
+ const rows=await bridge.album();
+ if(hasLedger)return;
+ hasLedger=true;loadLedger(rows);
+ $('#mini').innerHTML=nowLevel();
+}
+function memoryButton(button,open){
+ button.onclick=async()=>{
+  if(hasLedger)return open();
+  const original=button.innerHTML;
+  button.disabled=true;button.textContent='読み込み中…';
+  try{
+   await fetchMemories();
+   button.innerHTML=button.id==='mini'?nowLevel():original;
+   if(!base.inert)open();
+  }catch{button.textContent='再読み込み';speak('思い出を取得できませんでした。もう一度お試しください。')}
+  finally{button.disabled=false}
+ };
+}
+memoryButton($('#mini'),()=>openMemories());
+memoryButton($('#history'),()=>book());
 swipe(mem,null,home);
 mem.onclick=e=>{if(e.target===mem)home()};
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!detail.hidden)backToBook();else if(!album.hidden)home();else if(!stage.hidden)exitStage();else if(!mem.hidden||!confirmView.hidden)home();else bridge?.close()});
@@ -848,7 +912,13 @@ function garden(l,t){
    el.style.transform='translate(-50%,-50%) translate('+((j%2?1:-1)*first*16)+'px,'+((1-a)*15-first*(j<12?4:-6))+'px) rotate('+((1-a)*-70+(j%2?13:-14)+3*Math.sin(2*t+j))+'deg) scale('+size+')'
  })
 }
+function prepareClip(){
+ const clip=assets[horseIndex][3];
+ if(!clip||clip===reel.getAttribute('src'))return;
+ reel.src=clip;reel.load();
+}
 function startClip(l){
+ if(l.animateGift)prepareClip();
  l.intro=$('.moment');l.skip=$('.cut');l.blooms=$('.blossoms');l.extra=l.g.i===3;
  if(l.extra)makeGarden(l);
  l.glow=l.intro.querySelector('.lustre');
@@ -1290,11 +1360,12 @@ const horses=[
 ];
 const records=new Map();
 let horse,horseIndex=-1,sign;
+const preview=src=>src.replace('/media/','/media/gift-previews/').replace('.jpg','.webp');
 const tabs=$('#horses');
 horses.forEach((h,k)=>{
  const b=document.createElement('button');
  b.setAttribute('aria-label',h.name+'に切り替え');b.title=h.name;
- b.innerHTML='<span></span>';b.firstChild.style.backgroundImage='url('+assets[k][0]+')';
+ b.innerHTML='<span></span>';b.firstChild.style.backgroundImage='url('+preview(assets[k][0])+')';
  b.onclick=()=>selectHorse(k);tabs.append(b)
 });
 function selectHorse(k){
@@ -1303,13 +1374,14 @@ function selectHorse(k){
  horseIndex=k;horse=horses[k];
  ({sum,entries,wearing,msg}=records.get(k)||{sum:0,entries:[],wearing:0,msg:''});
  activeEntry=null;
- const [story,ride,alt,clip]=assets[k];
+ const [story,ride,alt]=assets[k];
+ app.style.setProperty('--preview','url('+preview(story)+')');
  [['story',story],['ride',ride||alt||story],['extra',alt||ride||story]].forEach(([key,img])=>app.style.setProperty('--'+key,'url("'+img+'")'));
  app.dataset.horse=k;
- reel.pause();reel.removeAttribute('src');if(clip)reel.src=clip;reel.load();
+ if(reel.hasAttribute('src')){reel.pause();reel.removeAttribute('src');reel.load()}
  sign=horse.path?svg('<path d="'+horse.path+'"/>','0 0 158 49','script'):solarSign;
  document.title=horse.name+'に贈る ｜ うまぴ 応援ギフト';
- $('.eyebrow').innerHTML='<span></span>'+horse.en.toUpperCase();$('h1').textContent=horse.name+'に贈る';
+ $('h1').textContent=horse.name+'に贈る';
  [...tabs.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===k));
  choose(selected,false);speak(horse.name+'を選択。推し活レベル'+supportLevel(sum));
  anim($('.portrait'),[{opacity:.48},{opacity:1}],{duration:320})
@@ -1317,7 +1389,7 @@ function selectHorse(k){
 swipe($('.intro'),d=>selectHorse((horseIndex+d+horses.length)%horses.length));
 // The enclosing app supplies authenticated operations. Never make an order from
 // animation state, an album sample, a replay or a stored browser preference.
-let bridge,storageKey,submitting=false,reviewId=0;
+let bridge,storageKey,submitting=false,reviewId=0,hasLedger=false,fromMyPage=false;
 const ids=['solaris','dorado','meisa'],kinds=['carrot','bunch','basket','bouquet'];
 const backdropByHorse=[0,0,0],demoSets=[],imageCache=new Map();
 const pad=n=>String(n).padStart(2,'0'),serial=n=>String(n).padStart(3,'0');
@@ -1360,8 +1432,10 @@ function saveAlbum(){
 window.mountGifts=(connection,rows,options)=>{
  if(bridge)return;
  bridge=connection;storageKey=bridge.key;
- loadLedger(rows);
+ hasLedger=rows!==null;fromMyPage=!!options.album;
+ loadLedger(rows||[]);
  selectHorse(ids.indexOf(options.horse));
+ if(!hasLedger)void fetchMemories().catch(()=>{});
  $('#leave').onclick=bridge.close;
  $('#waiting').remove();
  const current=entries.find(x=>x.id===options.order);
@@ -1380,17 +1454,19 @@ function photoIndex(e,face){
  if(e.i===1)return [0,2,1][(e.issue-1)%3];
  return e.i===0?2:0
 }
-function getPhoto(k,j){
- const key=k+'-'+j;
+function getPhoto(k,j,small){
+ const src=assets[k][j]||assets[k][0];
+ const key=small?preview(src):src;
  if(!imageCache.has(key)){
-  const img=new Image();img.src=assets[k][j]||assets[k][0];
-  imageCache.set(key,img.decode().then(()=>img))
+  const img=new Image();img.src=key;
+  imageCache.set(key,img.decode().then(()=>img).catch(err=>{imageCache.delete(key);if(small)return getPhoto(k,j,false);throw err}))
  }
  return imageCache.get(key)
 }
 function artworkRatio(e,face){return face==='photo'?1.22:e.i===2?1:e.i===1?1.34:1.19}
 async function paint(canvas,e,face='front',size=1080){
- const h=horses[e.horse],variant=photoIndex(e,face),photo=await getPhoto(e.horse,variant);
+ const h=horses[e.horse],variant=photoIndex(e,face),photo=await getPhoto(e.horse,variant,size<=392);
+ if(size<=392&&!canvas.isConnected)return;
  const W=1000,H=1000*artworkRatio(e,face);
  canvas.width=size;canvas.height=Math.round(size*H/W);
  const p=canvas.getContext('2d');p.scale(size/W,size/W);
@@ -1510,6 +1586,10 @@ function closeReward(){
  detail.replaceChildren();currentGift=null;
 }
 function shelf(tab){return tab==='sample'?samples():[...entries].reverse().filter(e=>tab!=='favorite'||e.fav)}
+let thumbnailObserver;
+function paintThumbnail(canvas,e){
+ paint(canvas,e,'front',360).catch(()=>canvas.parentElement?.classList.add('failed'));
+}
 function book(tab=entries.length?'all':'sample',scroll=0){
  stopShow();stage.replaceChildren();closeReward();confirmView.replaceChildren();mem.replaceChildren();
  bookTab=tab;
@@ -1517,20 +1597,35 @@ function book(tab=entries.length?'all':'sample',scroll=0){
  album.innerHTML='<div class="bookHead"><div class="aTop"><button class="aRound" id="aHome" aria-label="ギフトに戻る">'+icon('left')+'</button><b>思い出アルバム</b><button id="aLevel">推し活 Lv.'+supportLevel(sum)+icon('right')+'</button></div><div class="aHorses">'+horses.map((h,k)=>'<button aria-pressed="'+(horseIndex===k)+'"><i></i>'+h.name+'</button>').join('')+'</div></div>'+
  '<div class="aTabs">'+['思い出 '+entries.length,'お気に入り','特典の見本'].map((n,j)=>'<button aria-pressed="'+(tab===['all','favorite','sample'][j])+'">'+n+'</button>').join('')+'</div>'+
  '<div class="aPaper">'+(tab==='sample'?'<p class="aSmall">見本をタップして体験。応援記録には残りません。</p>':'')+'<div class="aGrid"></div><p class="aSmall footnote">'+(storeOK?'テスト決済が完了した新しいギフトが並びます。お気に入りはこの端末に保存されます。':'この端末ではお気に入りを保存できません。')+'</p></div>';
- $('#aHome').onclick=home;$('#aLevel').onclick=()=>openMemories();
+ if(fromMyPage){
+  $('#aHome').setAttribute('aria-label','アルバムを閉じる');
+  $('#aHome').onclick=bridge.close;
+ }else $('#aHome').onclick=home;
+ $('#aLevel').onclick=()=>openMemories();
  album.querySelectorAll('.aHorses button').forEach((b,k)=>{
-  b.firstChild.style.backgroundImage='url('+assets[k][0]+')';
+  b.firstChild.style.backgroundImage='url('+preview(assets[k][0])+')';
   b.onclick=()=>{if(k===horseIndex)return;show(base);selectHorse(k);book(tab==='sample'?'sample':entries.length?'all':'sample')}
  });
  album.querySelectorAll('.aTabs button').forEach((b,k)=>b.onclick=()=>book(['all','favorite','sample'][k]));
  const grid=album.querySelector('.aGrid');
+ thumbnailObserver?.disconnect();
+ const pending=new WeakMap();
+ thumbnailObserver=window.IntersectionObserver&&new IntersectionObserver(list=>{
+  for(const item of list)if(item.isIntersecting&&item.target.isConnected){
+   thumbnailObserver.unobserve(item.target);
+   paintThumbnail(item.target.querySelector('canvas'),pending.get(item.target));
+  }
+ },{root:album,rootMargin:'180px'});
  for(const e of group){
   const b=document.createElement('button');b.className='albumItem k'+e.i;
   const title=['お礼の手紙','応援カード','限定色紙・'+theme(e)[0],'お礼動画とDM'][e.i];
   const status=e.i===3?(e.opened?'':e.delivered?'到着済み':e.sample?'到着体験':'お礼待ち'):'';
   b.innerHTML='<div class="aMat">'+(e.i===3?'<div class="aVideo"><i>'+playMark+'</i></div>':'<canvas></canvas>')+(status?'<span>'+status+'</span>':'')+(e.fav?'<em>♥</em>':'')+'</div><strong>'+title+'</strong><small>'+(e.sample?(e.i===2?'第'+e.issue+'柄':'サンプル'):e.date+'　No. '+serial(e.count))+'</small>';
   grid.append(b);
-  if(e.i!==3)paint(b.querySelector('canvas'),e,'front',392);
+  if(e.i!==3){
+   if(!thumbnailObserver||grid.childElementCount<=4)paintThumbnail(b.querySelector('canvas'),e);
+   else{pending.set(b,e);thumbnailObserver.observe(b)}
+  }
   b.onclick=()=>{bookY=album.scrollTop;openReward(e)}
  }
  if(!group.length){

@@ -1,4 +1,4 @@
-import { showGifts, giftDecorations } from './gift-window.mjs';
+import { showGifts, giftDecorations, giftRows, forgetGiftRows, memorySummary } from './gift-window.mjs';
 import { openHorseGuide } from './horse-guide.mjs';
 import { giftEstimate, usagePanel } from './support-purpose.mjs';
 import { homeQueue,horseMedia,reuseHomePhotos } from './home-feed.mjs';
@@ -177,6 +177,7 @@ function supportLevelCelebration(change){
  return '<style>@keyframes umapiLevelRise{0%{opacity:0;transform:translateY(12px) scale(.92)}70%{opacity:1;transform:translateY(0) scale(1.03)}100%{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){#umapi-level-rise{animation:none!important}}</style><div id="umapi-level-rise" style="animation:umapiLevelRise .7s ease-out both;background:linear-gradient(145deg,#fff8e9,#f3e9cf);border:1px solid #e4d5ae;border-radius:16px;padding:20px 12px;text-align:center;margin:14px 0;color:#765b30"><small style="font-weight:800;letter-spacing:.16em">LEVEL UP!</small><div aria-hidden="true" style="font-size:55px;margin:8px 0">✧ '+g.icon+' ✧</div><div style="font-size:23px;font-weight:800">'+(change.from?'Lv.'+change.from+' → ':'')+'Lv.'+change.to+'</div><b style="font-size:17px">'+g.name+'</b><p style="font-size:12px;margin:8px 0 0">応援の思い出が増えました。ありがとう！</p></div>';
 }
 async function readSupportMemories(orderId){
+ if(!orderId)return memorySummary(await giftRows(window.umapiAccount,accountRequest));
  const data=await accountRequest('/api/posts',{action:'supportMemories',...(orderId?{orderId}:{})});
  if(data.test!==true||!Array.isArray(data.horses)||!Array.isArray(data.recent))throw Error('memories');
  return data;
@@ -212,6 +213,7 @@ async function openSupportResult(id,cancelledReturn=false){
    q('body').textContent=(horseNames[r.horse]||'推し馬')+'への'+giftTitle(r)+'（テスト金額 ¥'+Number(r.amount).toLocaleString('ja-JP')+'）';
    q('status').textContent=r.status==='paid'?'テスト決済が完了しました。実際の請求はありません。':r.status==='expired'?'決済は終了しました。支払いはありません。':r.hasSession===false?'決済はまだ確認されていません。同じ注文で再開またはキャンセルできます。':cancelledReturn?'決済画面から戻りました。未払いの場合は再開または終了できます。':'決済は未払い、または確認待ちです。';
    if(r.status==='paid'){
+    forgetGiftRows(a);
     q('title').textContent='応援ギフトを届けました';
     supportCelebration(q('body'),r);
     q('body').append(giftEstimate(r.amount),horseUsage(r.horse));
@@ -2029,7 +2031,7 @@ function mountHomeVideos(root){
  return registerVideos;
 }
 window.umapiObserveVideos=function(root){
- giftDecorations(root,window.umapiAccount);
+ giftDecorations(root,window.umapiAccount,accountRequest);
  if(disposeHomeVideos){disposeHomeVideos();disposeHomeVideos=null;}
  mountReels(root);
  if(!root.querySelector('#umapi-reel-feed,.oshi-strip')||window.umapiAccount?.state!=='member')clearStaged();
