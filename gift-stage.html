@@ -484,7 +484,7 @@ input:focus{outline:2px solid #36765a}
 #grid .tile{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:none}
 #grid .tile[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green);background:#f4f8f5}
 #grid .perk{color:#476151}
-#grid .later{background:#f1e6da;color:#8a5a2b}
+#grid .later{z-index:2;background:#f1e6da;color:#8a5a2b}
 #base .primary,.overlay .primary{height:47px;background:var(--turf);font-size:14.5px;border-radius:14px;box-shadow:none;letter-spacing:0}
 #base .primary .ic,.overlay .primary .ic{color:white}
 .overlay{backdrop-filter:none}
@@ -734,8 +734,9 @@ function openReview(){
   const info=state.availability?.[kind];
   allowed=state.test===true&&state.enabled===true&&state.canPurchase===true&&info?.available===true&&state.gifts?.[kind]?.price===g.price;
   enable(allowed);
+  if(kind==='bouquet'){badgeRequest++;showBouquetState(info?.reason);}
   feedback.textContent=state.ageStatus==='survey_required'?'初回登録を完了してください。':
-    info?.reason==='paused'?'このギフトは受付休止中です。':info?.reason==='limit'?'今月の受付は終了しました。':
+    info?.reason==='paused'?'この馬の1万円のギフトは休止中です。ほかの3種類は贈れます。':info?.reason==='limit'?'1万円のギフトは今月の上限に達しました。ほかの3種類は贈れます。':
     !allowed?'テスト決済を利用できません。':info.remaining!=null?'今月の受付は残り'+info.remaining+'件です。':'';
  }).catch(()=>{if(valid())feedback.textContent='受付状況を確認できませんでした。戻って再度お試しください。'});
  async function send(animateGift){
@@ -760,6 +761,7 @@ function openReview(){
    play(entry,base,animateGift&&!reduce.matches);
   }catch(error){
    if(!valid())return;
+   if(kind==='bouquet'&&['support_paused','support_limit'].includes(error.apiCode))showBouquetState(error.apiCode.slice(8));
    const messages={support_paused:'受付が休止されました。',support_limit:'今月の受付は終了しました。',survey_required:'初回登録を確認してください。',input:'入力内容を確認してやり直してください。',order:'受付できませんでした。支援履歴を確認してください。',order_expired:'この注文は期限切れです。'};
    feedback.textContent=messages[error.apiCode]||'結果を確認できませんでした。支援履歴を確認するか、同じ注文で再試行してください。';
    retry.hidden=!!messages[error.apiCode];retry.disabled=false;
@@ -1368,10 +1370,21 @@ horses.forEach((h,k)=>{
  b.innerHTML='<span></span>';b.firstChild.style.backgroundImage='url('+preview(assets[k][0])+')';
  b.onclick=()=>selectHorse(k);tabs.append(b)
 });
+function showBouquetState(reason){
+ const badge=grid.querySelector('.later');
+ badge.textContent=reason==='paused'?'受付休止中':reason==='limit'?'今月終了':'後日';
+}
+let badgeRequest=0;
 function selectHorse(k){
  if(k===horseIndex||!horses[k]||base.inert)return;
  if(horse)records.set(horseIndex,{sum,entries,wearing,msg});
  horseIndex=k;horse=horses[k];
+ const request=++badgeRequest;
+ showBouquetState();
+ // Don't delay the first frame or fetch availability for an album-only visit.
+ if(!fromMyPage)bridge.status(ids[k]).then(state=>{
+  if(request===badgeRequest&&horseIndex===k)showBouquetState(state.availability?.bouquet?.reason);
+ }).catch(()=>{});
  ({sum,entries,wearing,msg}=records.get(k)||{sum:0,entries:[],wearing:0,msg:''});
  activeEntry=null;
  const [story,ride,alt]=assets[k];

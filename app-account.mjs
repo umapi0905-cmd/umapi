@@ -418,13 +418,47 @@ async function openManagerSupport(horse,{orderId,waiting=false}={}){
  const policy=data.policy;
  if(policy&&Object.keys(supportGifts).every(k=>typeof policy[k]?.open==='boolean')){
  const panel=document.createElement('section');panel.style.cssText='border:1px solid #dfe8e1;border-radius:14px;padding:12px;margin:12px 0';
- const ph=document.createElement('b');ph.textContent='ギフトの受付設定';panel.append(ph);
- const desc=document.createElement('p');desc.style.cssText='font-size:12px;color:#63716a;line-height:1.6';desc.textContent='応援にんじん、にんじんの束、にんじんバスケットは常時受付です。にんじんブーケのみ受付休止・再開と月間受付上限を設定できます。日本時間の注文受付月で数え、未払い・決済済みの注文を含みます（終了確認済みの未払いは除外）。空欄は上限なし。既存の注文・お礼動画はそのまま対応できます。';panel.append(desc);
- const fields={};
- for(const [k,g] of Object.entries(supportGifts)){const p=policy[k],row=document.createElement('div');row.style.cssText='border-top:1px solid #e3e9e4;padding:12px 0;display:grid;gap:7px';const title=document.createElement('b');title.textContent=g.icon+' '+g.name;const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:8px;font-size:14px';const open=document.createElement('input');open.type='checkbox';open.checked=p.open;label.append(open,document.createTextNode('新規受付を許可'));const limitLabel=document.createElement('label');limitLabel.style.cssText='display:grid;gap:5px;font-size:13px';limitLabel.textContent='月間受付上限（注文数）';const limit=document.createElement('input');limit.type='number';limit.min='1';limit.max='10000';limit.step='1';limit.inputMode='numeric';limit.placeholder='上限なし';limit.value=p.limit??'';limit.style.cssText='box-sizing:border-box;width:100%;border:1px solid #dfe8e1;border-radius:10px;padding:9px;font-size:16px';limitLabel.append(limit);const used=document.createElement('small');used.textContent='保存済み：今月の受付済み '+p.used+'件 / '+(p.limit===null?'上限なし':p.limit+'件')+' ・ '+(!p.open?'休止中':p.available?'受付中':'上限到達');row.append(title);if(k==='bouquet')row.append(label,limitLabel);else{const fixed=document.createElement('small');fixed.textContent='常時受付（設定不要）';fixed.style.color='#365941';row.append(fixed);}row.append(used);panel.append(row);fields[k]={open,limit:k==='bouquet'?limit:null};}
+ const ph=document.createElement('b');ph.textContent='ブーケの受付設定（1万円）';panel.append(ph);
+ const desc=document.createElement('p');desc.style.cssText='font-size:12px;color:#63716a;line-height:1.6';desc.textContent='この馬の個別お礼動画付きギフトだけを休止できます。300円・1,000円・3,000円は引き続き受け付けます。休止しても、受付済みの注文へのお礼動画は送れます。';panel.append(desc);
+ const p=policy.bouquet,row=document.createElement('div');row.style.cssText='border-top:1px solid #e3e9e4;padding:12px 0;display:grid;gap:7px';
+ const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:8px;font-size:14px';
+ const open=document.createElement('input');open.type='checkbox';open.checked=p.open;label.append(open,document.createTextNode('1万円の新規受付を許可'));
+ const limitLabel=document.createElement('label');limitLabel.style.cssText='display:grid;gap:5px;font-size:13px';limitLabel.textContent='月間受付上限（注文数）';
+ const limit=document.createElement('input');limit.type='number';limit.min='1';limit.max='10000';limit.step='1';limit.inputMode='numeric';limit.placeholder='上限なし';limit.value=p.limit??'';limit.style.cssText='box-sizing:border-box;width:100%;border:1px solid #dfe8e1;border-radius:10px;padding:9px;font-size:16px';limitLabel.append(limit);
+ const used=document.createElement('small');used.textContent='保存済み：今月の受付済み '+p.used+'件 / '+(p.limit===null?'上限なし':p.limit+'件')+' ・ '+(!p.open?'休止中':p.available?'受付中':'上限到達');
+ const note=document.createElement('small');note.style.cssText='color:#63716a;line-height:1.6';
+ note.textContent='空欄は上限なし。日本時間の注文月で集計します。決済待ちの注文も含み、キャンセルや期限切れが確定すると枠が戻ります。';
+ row.append(label,limitLabel,note,used);panel.append(row);
  const save=document.createElement('button');save.type='button';save.className='btn primary block';save.textContent='受付設定を保存';const preview=document.createElement('button');preview.type='button';preview.className='btn soft block';preview.style.marginTop='8px';preview.textContent='保存して購入画面を確認';const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.setAttribute('data-support-policy-feedback','');feedback.style.cssText='font-size:12px;margin:8px 0;color:#365941';panel.append(save,preview,feedback);
- for(const f of Object.values(fields)){f.open.onchange=()=>{feedback.textContent='未保存の変更があります。保存ボタンを押してください。';};if(f.limit)f.limit.oninput=()=>{feedback.textContent='未保存の変更があります。保存ボタンを押してください。';};}
- async function savePolicy(showPreview){if(!live()||busy||loading)return;const settings={};for(const [k,f] of Object.entries(fields)){const raw=f.limit?.value.trim()??'',limit=raw===''?null:Number(raw);if(f.limit?.validity.badInput||!(limit===null||Number.isInteger(limit)&&limit>=1&&limit<=10000)){feedback.textContent='上限は1〜10,000件の整数、または空欄にしてください。';return;}settings[k]={open:k==='bouquet'?f.open.checked:true,limit:k==='bouquet'?limit:null};}busy=true;save.disabled=true;preview.disabled=true;feedback.textContent='保存中…';for(const f of Object.values(fields)){f.open.disabled=true;if(f.limit)f.limit.disabled=true;}try{const result=await accountRequest('/api/posts',{action:'supportPolicySave',horse,settings});if(!live())return;if(result.test!==true||result.policy?.bouquet?.limit!==settings.bouquet.limit||result.policy?.bouquet?.open!==settings.bouquet.open)throw Error('policy');const checked=await accountRequest('/api/posts',{action:'supportStatus',horse});if(!live())return;const received=checked.availability?.bouquet;if(!received||received.limit!==settings.bouquet.limit||(settings.bouquet.limit!==null&&!Number.isInteger(received.remaining)))throw Error('policy_readback');busy=false;if(showPreview){closeSupportDialog(d);void window.umapiOpenSupport(horse);return;}await load();if(live()){q('status').textContent='受付設定を保存しました。';const saved=q('body').querySelector('[data-support-policy-feedback]');if(saved)saved.textContent='保存済み：'+(settings.bouquet.limit===null?'上限なし':'月間'+settings.bouquet.limit+'個（残り'+received.remaining+'個）');}}catch(e){if(live())feedback.textContent='保存・購入画面への反映を確認できませんでした。再試行してください。'+(e.message==='policy_readback'?'（購入データ不一致）':'');}finally{busy=false;save.disabled=false;preview.disabled=false;for(const f of Object.values(fields)){f.open.disabled=false;if(f.limit)f.limit.disabled=false;}}}save.onclick=()=>void savePolicy(false);preview.onclick=()=>void savePolicy(true);reports.append(panel);
+ open.onchange=limit.oninput=()=>{feedback.textContent='未保存の変更があります。保存ボタンを押してください。';};
+ async function savePolicy(showPreview){
+  if(!live()||busy||loading)return;
+  if(!limit.checkValidity()){feedback.textContent='上限は1〜10,000件の整数、または空欄にしてください。';return;}
+  const bouquet={open:open.checked,limit:limit.value===''?null:limit.valueAsNumber};
+  const settings={carrot:{open:true,limit:null},bunch:{open:true,limit:null},basket:{open:true,limit:null},bouquet};
+  busy=true;save.disabled=preview.disabled=open.disabled=limit.disabled=true;feedback.textContent='保存中…';
+  try{
+   const result=await accountRequest('/api/posts',{action:'supportPolicySave',horse,settings});
+   if(!live())return;
+   if(result.test!==true||result.policy?.bouquet?.limit!==bouquet.limit||result.policy?.bouquet?.open!==bouquet.open)throw Error('policy');
+   const checked=await accountRequest('/api/posts',{action:'supportStatus',horse});
+   if(!live())return;
+   const received=checked.availability?.bouquet;
+   if(!received||(received.reason!=='paused')!==bouquet.open||received.limit!==bouquet.limit||(bouquet.limit!==null&&!Number.isInteger(received.remaining)))throw Error('policy_readback');
+   busy=false;
+   if(showPreview){closeSupportDialog(d);void window.umapiOpenSupport(horse);return;}
+   await load();
+   if(live()){
+    const saved=q('body').querySelector('[data-support-policy-feedback]');
+    if(!saved)return;
+    q('status').textContent='受付設定を保存しました。';
+    saved.textContent=(!bouquet.open?'1万円の新規受付を休止しました。':!received.available?'今月の受付上限に達しています。':'1万円のギフトを受付中です。')+'ほかの3種類は受付中です。';
+   }
+  }catch(e){
+   if(live())feedback.textContent='保存・購入画面への反映を確認できませんでした。再試行してください。'+(e.message==='policy_readback'?'（購入データ不一致）':'');
+  }finally{busy=false;save.disabled=preview.disabled=open.disabled=limit.disabled=false;}
+ }
+ save.onclick=()=>void savePolicy(false);preview.onclick=()=>void savePolicy(true);reports.append(panel);
  }
  const breakdown=document.createElement('section');breakdown.style.cssText='border:1px solid #dfe8e1;border-radius:14px;padding:12px;margin:12px 0';
  const bh=document.createElement('b');bh.textContent='ギフト別の実績（累計）';breakdown.append(bh);

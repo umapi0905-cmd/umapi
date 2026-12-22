@@ -1,3 +1,4 @@
+const {testWebhookEnabled}=require('../lib/payment-mode.cjs');
 const crypto=require('node:crypto');
 const {neon}=require('@neondatabase/serverless');
 const types=new Set(['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.expired']);
@@ -26,7 +27,7 @@ module.exports=async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(req.method!=='POST')return res.status(405).json({error:'method'});
  const secret=process.env.STRIPE_TEST_WEBHOOK_SECRET||'';
- if(process.env.VERCEL_GIT_COMMIT_REF!=='demo'||!/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'')||!/^whsec_[A-Za-z0-9_]+$/.test(secret))return res.status(503).json({error:'test_not_configured'});
+ if(!testWebhookEnabled())return res.status(503).json({error:'test_not_configured'});
  let event;
  try{const raw=await rawBody(req);if(!signatureValid(raw,req.headers['stripe-signature'],secret))return res.status(400).json({error:'signature'});event=JSON.parse(raw.toString('utf8'));}catch{return res.status(400).json({error:'body'});}
  if(event?.livemode!==false)return res.status(400).json({error:'test_only'});

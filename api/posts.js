@@ -56,7 +56,7 @@ const giftTools=require('../lib/support-gifts.cjs');
 const SUPPORT_GIFTS=giftTools.gifts;
 const giftAmount=giftTools.amount;
 const SUPPORT_HORSES={solaris:'ソラリス',dorado:'ドラド',meisa:'メイサ'};
-const supportEnabled=()=>process.env.VERCEL_GIT_COMMIT_REF==='demo'&&/^sk_test_[A-Za-z0-9_]+$/.test(process.env.STRIPE_TEST_SECRET_KEY||'');
+const {isGiftDemo,testPaymentsEnabled:supportEnabled,testWebhookEnabled}=require('../lib/payment-mode.cjs');
 async function stripeTest(path,form,key,resource='checkout/sessions'){
  if(!supportEnabled())throw Error('test_disabled');
  const headers={Authorization:'Bearer '+process.env.STRIPE_TEST_SECRET_KEY,'Stripe-Version':'2026-11-18.endive'};
@@ -134,6 +134,8 @@ let cachedJwks=null,cachedJwksUrl='';
 module.exports = async function(req,res){
  res.setHeader('Cache-Control','no-store');
  if(!['GET','POST'].includes(req.method)) return res.status(405).json({error:'method'});
+ const giftAction=req.body?.action;
+ if(!isGiftDemo()&&(req.query?.supportVideo!==undefined||(typeof giftAction==='string'&&giftAction.startsWith('support'))))return res.status(403).json({error:'test_only'});
  const streaming=req.method==='GET'&&req.query?.stream==='1'&&req.query?.video!==undefined;
  if(req.method==='POST'&&req.body?.action==='clearVideoSession'){res.setHeader('Set-Cookie',STREAM_COOKIE+'='+streamCookieAttrs+'; Max-Age=0');return res.status(200).json({ok:true});}
  if(streaming&&(!videoEnabled()||req.headers['sec-fetch-site']==='cross-site'))return res.status(401).json({error:'auth'});
@@ -802,7 +804,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(b.action==='supportStatus'){
      if(!Object.hasOwn(SUPPORT_HORSES,b.horse))return res.status(400).json({error:'input'});
      const [policy,ageStatus]=await Promise.all([supportAvailability(sql,b.horse),supportAgeStatus(sql,id)]);
-     return res.status(200).json({enabled:supportEnabled(),canPurchase:ageStatus!=='survey_required',ageStatus,test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
+     return res.status(200).json({enabled:testWebhookEnabled(),canPurchase:testWebhookEnabled()&&ageStatus!=='survey_required',ageStatus,test:true,unitPrice:SUPPORT_PRICE,maxQuantity:10,gifts:SUPPORT_GIFTS,availability:Object.fromEntries(SUPPORT_KINDS.map(k=>[k,{available:policy[k].available,reason:!policy[k].open?'paused':!policy[k].available?'limit':'',limit:policy[k].limit,remaining:k==='bouquet'&&policy[k].limit!==null?Math.max(0,policy[k].limit-policy[k].used):null}]))});
     }
     if(b.action==='supportPolicySave'){
      if(!managerHorses.includes(b.horse))return res.status(403).json({error:'manager_required'});
@@ -869,6 +871,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     if(!supportEnabled())return res.status(503).json({error:'test_not_configured'});
     if(!uuid(b.id))return res.status(400).json({error:'input'});
     if(b.action==='supportCreate'){
+     if(!testWebhookEnabled())return res.status(503).json({error:'test_not_configured'});
      const ageStatus=await supportAgeStatus(sql,id);
      if(ageStatus==='survey_required')return res.status(409).json({error:'survey_required'});
      const kind=b.gift??'carrot',amount=giftAmount(kind,b.quantity);if(!Object.hasOwn(SUPPORT_HORSES,b.horse)||amount===null)return res.status(400).json({error:'input'});
@@ -912,7 +915,7 @@ sql`INSERT INTO public.umapi_demo_posts(id,user_id,horse_id,body,photo) VALUES (
     }
     const [row]=await sql`SELECT id::text AS id,horse,quantity,amount,gift_kind,gift_version,stripe_session,status FROM public.umapi_demo_support_orders WHERE id=${b.id} AND user_id=${id}`;
     if(!row)return res.status(404).json({error:'order'});
-    const canPurchase=(await supportAgeStatus(sql,id))!=='survey_required'&&!row.stripe_session?.startsWith('cs_test_');
+    const canPurchase=testWebhookEnabled()&&(await supportAgeStatus(sql,id))!=='survey_required'&&!row.stripe_session?.startsWith('cs_test_');
     if(b.action==='supportCancel'&&row.status==='pending'&&!row.stripe_session){
      // No linked Stripe object means confirmation could not have begun.
      const [canceled]=await sql`UPDATE public.umapi_demo_support_orders SET status='expired' WHERE id=${row.id} AND user_id=${id} AND stripe_session IS NULL AND status='pending' RETURNING status`;

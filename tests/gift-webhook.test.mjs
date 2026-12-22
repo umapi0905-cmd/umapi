@@ -20,7 +20,7 @@ test('Signed demo callbacks recover interrupted gifts without duplicating an ord
  if(original)require.cache[key]=original;else delete require.cache[key];
  const env=process.env;
  const secret='whsec_fixture_only';
- process.env={...env,VERCEL_GIT_COMMIT_REF:'demo',STRIPE_TEST_SECRET_KEY:'sk_test_fixture',STRIPE_TEST_WEBHOOK_SECRET:secret};
+ process.env={...env,VERCEL_ENV:'preview',VERCEL_TARGET_ENV:'preview',VERCEL_GIT_COMMIT_REF:'demo',STRIPE_TEST_SECRET_KEY:'sk_test_fixture',STRIPE_TEST_WEBHOOK_SECRET:secret};
  t.after(()=>{process.env=env});
  async function deliver(type,obj,signingKey=secret,live=false){
   const body=JSON.stringify({type,livemode:live,data:{object:obj}});
